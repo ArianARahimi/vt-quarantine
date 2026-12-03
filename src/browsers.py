@@ -873,7 +873,8 @@ def drift_pass(record):
                 log(f"{browser}: kept saving downloads to {folder}")
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             log(f"could not change {browser}'s download folder: {e}")
-    if restart:
+    # Until it restarts its downloads land in Downloads, which "move" takes in all the same.
+    if restart and watch_mode() != "move":
         notifier.tell("Downloads go to quarantine again", f"Restart {names(restart)} for this to take effect.",
                       "security-high")
 
