@@ -55,11 +55,11 @@ def unlock_file(path):
         log(f"could not unlock {path.name}: {e}")
 
 
-def unlock_quarantine():
-    """Unlock everything still in quarantine (when uninstalling)."""
+def unlock_quarantine(keep=frozenset()):
+    """Unlock everything still in quarantine (uninstall, quit), except the paths in keep."""
     with contextlib.suppress(OSError), os.scandir(QUARANTINE) as entries:
         for entry in entries:
-            if entry.is_file(follow_symlinks=False):
+            if entry.is_file(follow_symlinks=False) and Path(entry.path) not in keep:
                 unlock_file(Path(entry.path))
 
 
@@ -602,6 +602,7 @@ class Quarantine:
         self.lock = threading.Lock()
         self.active = set()  # being processed
         self.held = set()    # waiting on the user, notification dismissed
+        self.flagged = set()  # flagged, waiting on the user: stays locked through a quit
         self.asking = threading.Lock()  # one question on screen at a time
 
     def scan(self):
@@ -715,8 +716,13 @@ class Quarantine:
         if kind == "clean":
             return self.release_unchanged(path, sha, sig, "Clean, moved to {}",
                                           f"{{name}} (0/{total} detections)", clean=True)
-        return self.ask(path, sha, f"⚠ Flagged: {path.name}", body, "security-low",
-                        flagged=True, detections=bad)
+        with self.lock:
+            self.flagged.add(path)
+        held = self.ask(path, sha, f"⚠ Flagged: {path.name}", body, "security-low", flagged=True, detections=bad)
+        if held is not True:  # deleted, moved, or changed (checked again)
+            with self.lock:
+                self.flagged.discard(path)
+        return held
 
     def no_verdict(self, path, sha, sig, summary, body, icon, extra=(), report=True):
         """Ask about a file VirusTotal has no verdict on (unknown, unscannable or

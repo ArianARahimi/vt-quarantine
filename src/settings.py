@@ -138,7 +138,7 @@ WM_TRAY = 0x8001       # WM_APP + 1: the icon was clicked
 WM_SHOW_MENU = 0x8002  # sent by the Start menu entry
 MODE_LABELS = (("move", "Move into quarantine"), ("check", "Check only"), ("off", "Off"))
 QUIT_TEXT = ("Your browsers save downloads to their usual folders again (open ones once they restart), and "
-             f"they aren't checked until you start {APP} again. Anything still in quarantine is unlocked.")
+             f"they aren't checked until you start {APP} again. Anything still in quarantine is unlocked, except flagged files.")
 
 
 def tray_menu(mode, extras, startup, waiting_for_key, can_update, documents=False):

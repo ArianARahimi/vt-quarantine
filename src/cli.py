@@ -208,20 +208,38 @@ def quit_ready(idle, since):
     return (idle and not partial_nearby(QUARANTINE)) or time.monotonic() > since + QUIT_WAIT_SECONDS
 
 
-def quit_note(restart, stuck):
-    """After a quit from the tray: nothing is left locked away. The quit was asked for and the
-    confirm said what happens, so a note only when unchecked downloads were left behind."""
-    unlock_quarantine()
+def size_text(n):
+    return f"{n / 1024**3:.1f} GB" if n >= 1024**3 else f"{max(1, round(n / 1024**2))} MB"
+
+
+def quit_note(restart, stuck, flagged=frozenset()):
+    """After a quit from the tray: everything is unlocked except flagged files waiting on the
+    user (asked about again at the next start). A note only when something was left behind."""
+    unlock_quarantine(keep=flagged)
     if restart or stuck:
         log(f"quit: {names(restart + stuck)} still save into quarantine until restarted")
-    left = 0
+    unchecked, kept = 0, []
     with contextlib.suppress(OSError), os.scandir(QUARANTINE) as entries:
-        left = sum(1 for e in entries if is_candidate(e.name) and e.is_file(follow_symlinks=False))
-    if left and notifier:
-        notifier.notify(f"Unchecked download{'s' if left > 1 else ''} left in quarantine",
-                        f"{left} download{'s were' if left > 1 else ' was'} not checked before {APP} quit. "
-                        f"{'They are' if left > 1 else 'It is'} unlocked in {html.escape(str(QUARANTINE))}.",
-                        "normal", "dialog-warning")
+        for e in entries:
+            if is_candidate(e.name) and e.is_file(follow_symlinks=False):
+                if Path(e.path) in flagged:
+                    kept.append((e.name, e.stat(follow_symlinks=False).st_size))
+                else:
+                    unchecked += 1
+    if not (unchecked or kept) or not notifier:
+        return
+    lines = []
+    if kept:
+        lines += [f"<b>{html.escape(name)}</b> ({size_text(size)})" for name, size in sorted(kept)]
+        lines.append(f"{'Flagged: they stay' if len(kept) > 1 else 'Flagged: it stays'} locked until you start "
+                     f"{APP} again and choose Delete or Move anyway.")
+    if unchecked:
+        lines.append(f"{unchecked} unchecked download{'s are' if unchecked > 1 else ' is'} unlocked in "
+                     f"{html.escape(str(QUARANTINE))}.")
+    summary = ("Downloads left in quarantine" if kept and unchecked else
+               f"Flagged download{'s stay' if len(kept) > 1 else ' stays'} locked" if kept else
+               f"Unchecked download{'s' if unchecked > 1 else ''} left in quarantine")
+    notifier.notify(summary, "\n".join(lines), "normal", "dialog-warning")
 
 
 def run():
@@ -307,7 +325,9 @@ def run():
                 idle = quit_ready(idle, quit_at)
             if idle:  # never in the middle of checking a download
                 if quitting:
-                    quit_note(*paused)
+                    with q.lock:
+                        flagged = {p for p in q.flagged if p.exists()}
+                    quit_note(*paused, flagged)
                 if tray:
                     tray.remove()
                 if quitting:

@@ -140,7 +140,7 @@ On Windows and Linux, click the tray icon (on Windows you can also open VirusTot
 - **Watched folders:** **Add a folder…** watches a custom folder. **Forget extra folders** clears all custom folders, and any it picked up from Save As.
 - **Upload unknown documents** (Windows and Linux): off by default. When on, PDF, Word, Excel, PowerPoint and similar files VirusTotal has never seen are uploaded without asking. Paid VirusTotal subscribers can search and download anything uploaded, so leave it off if you download documents with personal details.
 - **Run on startup:** on by default. On Windows it's the same switch as in Task Manager; on Linux it turns the login service on or off (the running copy keeps running). A ✓ shows when it's on. While it's off, downloads wait in quarantine until you open it.
-- **Quit:** your browsers save to their usual download folders again (open ones once they restart), and downloads aren't checked until you start it again. Anything still in quarantine is unlocked. Starting it again points the browsers back at quarantine.
+- **Quit:** your browsers save to their usual download folders again (open ones once they restart), and downloads aren't checked until you start it again. Anything still in quarantine is unlocked, except flagged files you haven't answered: they stay locked, the note names them, and you're asked about them again at the next start. Starting it again points the browsers back at quarantine.
 
 `vt-quarantine --settings` opens the same window, and `vt-quarantine
 --watch-folders move|check|off` sets it from a terminal. `vt-quarantine
