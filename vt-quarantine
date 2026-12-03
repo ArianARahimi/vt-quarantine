@@ -3228,6 +3228,12 @@ def is_quarantine(value):
         return False
 
 
+def without_quarantine(before, points_here):
+    """Earlier settings minus any naming the quarantine folder (left by an earlier setup, or a
+    Save As folder the browser remembered): put back, they'd keep saving there unchecked."""
+    return {k: v for k, v in before.items() if not points_here(v)}
+
+
 def write_json(path, data):
     tmp = path.with_name(path.name + ".vtq-new")
     tmp.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
@@ -3332,6 +3338,10 @@ def undo_firefox_handlers(folder, before):
 
 def undo_firefox_profile(folder, before):
     """Take the setup out of user.js and put the earlier download settings back."""
+    kept = without_quarantine(before, is_quarantine)
+    if "browser.download.dir" not in kept and kept.get("browser.download.folderList") == "2":
+        del kept["browser.download.folderList"]  # "my own folder" with that folder gone: Downloads
+    before = kept
     user_js = folder / "user.js"
     try:
         text = user_js.read_text(encoding="utf-8")
@@ -3653,6 +3663,7 @@ def undo_chromium_profile(prefs, before):
     download = data.get("download") if isinstance(data, dict) else None
     if not isinstance(download, dict) or not same_path(download.get("default_directory")):
         return  # changed by hand since: leave it
+    before = without_quarantine(before, same_path)
     for key in CHROMIUM_PREFS:
         section, name = key.split(".")
         part = data.setdefault(section, {})
@@ -3702,6 +3713,7 @@ def setup_safari():
 
 
 def undo_safari(before):
+    before = without_quarantine(before, same_path)
     if safari_settings().get("DownloadsPath") == str(QUARANTINE):  # not if changed by hand since
         safari_set("DownloadsPath", before.get("DownloadsPath"))
     safari_set("AutoOpenSafeDownloads", before.get("AutoOpenSafeDownloads"))
