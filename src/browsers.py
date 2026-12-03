@@ -817,8 +817,13 @@ def drift_checks(record):
 
 
 def drift_pass(record):
+    restart = []  # open after a quit: one note for all of them
     for entry, browser, where, is_open in drift_checks(record):
         try:
+            if entry.get("paused"):
+                if resume_browser(entry, browser, is_open):
+                    restart.append(browser)
+                continue
             if entry.get("put_back") and not is_open():
                 point_back(entry, browser)
                 continue
@@ -856,6 +861,9 @@ def drift_pass(record):
                 log(f"{browser}: kept saving downloads to {folder}")
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             log(f"could not change {browser}'s download folder: {e}")
+    if restart:
+        notifier.tell("Downloads go to quarantine again", f"Restart {names(restart)} for this to take effect.",
+                      "security-high")
 
 
 def point_back(entry, browser):
@@ -873,6 +881,71 @@ def point_back(entry, browser):
         safari_set("DownloadsPath", str(QUARANTINE))
     log(f"{browser} downloads into quarantine again")
     notifier.tell(f"{browser} downloads into quarantine again", "", "security-high")
+
+
+def strip_restore_lines(folder):
+    """Take out the lines an earlier quit or uninstall left in user.js for an open browser,
+    so quitting and starting again doesn't pile them up."""
+    user_js = folder / "user.js"
+    try:
+        text = user_js.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+    kept = re.sub(rf"^{re.escape(USER_JS_RESTORE)}\n(?:user_pref\(\"browser\.download\.[^\n]*\n?)*", "", text,
+                  flags=re.M)
+    if kept != text:
+        user_js.write_text(kept, encoding="utf-8")
+
+
+def pause_browsers():
+    """Quit from the tray: until vt-quarantine runs again, downloads go to each browser's own
+    folder (a folder the user chose by hand stays as it is). Returns (open browsers that take
+    it at their next start, open browsers that keep saving into quarantine until then)."""
+    try:
+        record = json.loads(BROWSER_SETUP.read_text())
+    except (OSError, ValueError):
+        return [], []
+    restart, stuck = [], []
+    for entry, browser, _where, is_open in drift_checks(record):
+        if entry.get("kept") or entry.get("paused"):
+            continue
+        try:
+            if "profile" in entry:
+                undo_firefox_profile(Path(entry["profile"]), entry.get("before", {}))
+                if is_open():
+                    restart.append(browser)
+            elif is_open():  # Chromium and Safari write their settings over ours while open
+                stuck.append(browser)
+                continue
+            elif "prefs" in entry:
+                undo_chromium_profile(Path(entry["prefs"]), entry.get("before", {}))
+            else:
+                undo_safari(entry.get("before", {}))
+            entry["paused"] = True
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            log(f"could not put back {browser}'s download folder: {e}")
+    save_browser_record(record)
+    return restart, stuck
+
+
+def resume_browser(entry, browser, is_open):
+    """Started again after a quit: this browser downloads into quarantine again, quietly.
+    Chromium and Safari wait until they're closed. True if it has to restart first."""
+    restart = False
+    if "profile" in entry:
+        folder = Path(entry["profile"])
+        strip_restore_lines(folder)
+        setup_firefox_profile(folder)
+        restart = is_open()
+    elif is_open():
+        return False
+    elif "prefs" in entry:
+        setup_chromium_profile(Path(entry["prefs"]))
+    else:
+        safari_set("DownloadsPath", str(QUARANTINE))
+    entry.pop("paused")
+    log(f"{browser} downloads into quarantine again")
+    return restart
 
 
 def save_browser_record(record):
@@ -968,7 +1041,7 @@ def watch_browsers():
             drift_pass(record)
             if json.dumps(record, sort_keys=True) != before:
                 save_browser_record(record)
-            waiting = bool(still) or any(e.get("put_back") for e, *_ in drift_checks(record))
+            waiting = bool(still) or any(e.get("put_back") or e.get("paused") for e, *_ in drift_checks(record))
             seen, next_full = locks, time.monotonic() + 60
         except Exception as e:
             log(f"browser setup failed: {e}")

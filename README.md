@@ -103,7 +103,7 @@ installed. Details: [guide](docs/GUIDE.md#browser-setup).
   Documents can be set to upload without asking.
 - **Saved somewhere else** (Save As into Desktop, Music, ...): taken into
   quarantine at once, checked, and put back where you saved it.
-- **Settings** are in the tray icon on Windows. On macOS and Linux, open the app again.
+- **Settings** are in the tray icon on Windows and Linux. On macOS, open the app again.
 - **While you play fullscreen,** questions wait until you're done.
 
 More: [flagged files, Mark as safe, updates, privacy, commands](docs/GUIDE.md).
@@ -144,8 +144,18 @@ deleted. Files left in quarantine are unlocked, never deleted.
   The drift notice and quiet checks were clicked through in Windows 11 and macOS
   26 VMs with VirusTotal answers simulated; on Windows the drift notice goes to
   the notification centre after a few seconds, where its buttons still work.
-- **The tray icon is Windows only for now.** Tested in a Windows 11 VM. KDE and
-  GNOME trays are in the works.
+- **The Linux tray icon needs a StatusNotifier host.** KDE Plasma has one; GNOME
+  needs the AppIndicator extension, and without it there is no icon (the program
+  works the same, and `vt-quarantine --settings` still opens the settings). Tried on
+  KDE Plasma, GNOME in Ubuntu 26.04 (extension on) and GNOME in Fedora 44 (extension
+  off); other desktops and extension versions are untested. The Windows tray was
+  tested in a Windows 11 VM, before this version's changes.
+- **Quit puts your browsers' download folders back, with limits.** An open
+  Firefox-based browser switches when it restarts; an open Chromium-based browser
+  can't be changed while it runs and keeps saving into the quarantine folder
+  (unchecked, not locked) until vt-quarantine runs again. A download folder set
+  by a system policy stays as it is. Quit was tried on KDE Plasma; not yet on
+  Windows.
 - **Opening a download from the browser while it's being checked fails.** It's
   locked for those seconds, so on Windows the browser's list of downloads shows
   "Windows cannot access the specified device, path, or file". Wait for the

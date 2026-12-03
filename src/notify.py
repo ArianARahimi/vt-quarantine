@@ -195,8 +195,10 @@ class FreedesktopNotifier(Notifier):
                     log(f"notification callback failed: {e}")
 
     def _show(self, summary, body, urgency, icon, actions, expire, on_event):
+        # html.escape() writes ' and " as entities, which GNOME shows as they are; in text they need none.
+        body = body.replace("&#x27;", "'").replace("&quot;", '"') if self.markup else strip_markup(body)
         args = ("susssasa{sv}i",
-                (APP, 0, icon, summary, body if self.markup else strip_markup(body),
+                (APP, 0, icon, summary, body,
                  [s for pair in actions for s in pair],
                  {"urgency": ("y", self.URGENCY[urgency])},
                  -1 if expire is None else expire))

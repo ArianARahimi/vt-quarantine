@@ -320,8 +320,9 @@ def systemd_quote(arg):
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
 
 
-def systemctl(*args, check=True):
-    return subprocess.run(["systemctl", "--user", *args], check=check, capture_output=True, text=True)
+def systemctl(*args, check=True, timeout=None):
+    return subprocess.run(["systemctl", "--user", *args], check=check, capture_output=True, text=True,
+                          timeout=timeout)
 
 
 def start_service():
@@ -718,6 +719,30 @@ def set_startup(on):
     filetime = (time.time_ns() // 100 + 116444736000000000).to_bytes(8, "little")  # when it was turned off
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, STARTUP_APPROVED_KEY, 0, winreg.KEY_SET_VALUE) as key:
         winreg.SetValueEx(key, "vt-quarantine", 0, winreg.REG_BINARY, b"\x03\x00\x00\x00" + filetime)
+
+
+def unit_state():
+    """Linux: whether the systemd user service starts at login; None when there is no such
+    service here (a copy that was only run by hand)."""
+    try:
+        if systemctl("cat", "vt-quarantine.service", check=False, timeout=5).returncode:
+            return None
+        return systemctl("is-enabled", "vt-quarantine.service", check=False, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def startup_state():
+    """The tray's "Run on startup": on or off, or None when there is nothing to switch."""
+    return startup_enabled() if WINDOWS else unit_state()
+
+
+def toggle_startup():
+    """Flip it. On Linux enable/disable only, never --now: the running copy stays up."""
+    if WINDOWS:
+        set_startup(not startup_enabled())
+    else:
+        systemctl("disable" if unit_state() else "enable", "vt-quarantine.service", timeout=15)
 
 
 def stop_running():

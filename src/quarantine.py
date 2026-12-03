@@ -414,7 +414,9 @@ def documents_note():
     until OK is pressed: on Windows a message box, since a toast cuts the text short."""
     if DOCUMENTS_NOTE_SHOWN.exists():
         return
-    where = "tray icon → Upload unknown documents" if WINDOWS else "run “vt-quarantine --upload-documents on”"
+    cli = "run “vt-quarantine --upload-documents on”"
+    where = "tray icon → Upload unknown documents" if WINDOWS else cli if MACOS else \
+        f"tray icon → Upload unknown documents, or {cli}"  # GNOME may have no tray
     summary = "Documents aren't uploaded without asking"
     body = ("When VirusTotal hasn't seen a document (PDF, Word, Excel and similar), you're asked before it's "
             "uploaded. Uploads can be searched and downloaded by VirusTotal's paid subscribers, so don't upload "

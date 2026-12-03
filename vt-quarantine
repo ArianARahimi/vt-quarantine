@@ -812,8 +812,10 @@ class FreedesktopNotifier(Notifier):
                     log(f"notification callback failed: {e}")
 
     def _show(self, summary, body, urgency, icon, actions, expire, on_event):
+        # html.escape() writes ' and " as entities, which GNOME shows as they are; in text they need none.
+        body = body.replace("&#x27;", "'").replace("&quot;", '"') if self.markup else strip_markup(body)
         args = ("susssasa{sv}i",
-                (APP, 0, icon, summary, body if self.markup else strip_markup(body),
+                (APP, 0, icon, summary, body,
                  [s for pair in actions for s in pair],
                  {"urgency": ("y", self.URGENCY[urgency])},
                  -1 if expire is None else expire))
@@ -1714,7 +1716,9 @@ def documents_note():
     until OK is pressed: on Windows a message box, since a toast cuts the text short."""
     if DOCUMENTS_NOTE_SHOWN.exists():
         return
-    where = "tray icon → Upload unknown documents" if WINDOWS else "run “vt-quarantine --upload-documents on”"
+    cli = "run “vt-quarantine --upload-documents on”"
+    where = "tray icon → Upload unknown documents" if WINDOWS else cli if MACOS else \
+        f"tray icon → Upload unknown documents, or {cli}"  # GNOME may have no tray
     summary = "Documents aren't uploaded without asking"
     body = ("When VirusTotal hasn't seen a document (PDF, Word, Excel and similar), you're asked before it's "
             "uploaded. Uploads can be searched and downloaded by VirusTotal's paid subscribers, so don't upload "
@@ -3941,8 +3945,13 @@ def drift_checks(record):
 
 
 def drift_pass(record):
+    restart = []  # open after a quit: one note for all of them
     for entry, browser, where, is_open in drift_checks(record):
         try:
+            if entry.get("paused"):
+                if resume_browser(entry, browser, is_open):
+                    restart.append(browser)
+                continue
             if entry.get("put_back") and not is_open():
                 point_back(entry, browser)
                 continue
@@ -3980,6 +3989,9 @@ def drift_pass(record):
                 log(f"{browser}: kept saving downloads to {folder}")
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             log(f"could not change {browser}'s download folder: {e}")
+    if restart:
+        notifier.tell("Downloads go to quarantine again", f"Restart {names(restart)} for this to take effect.",
+                      "security-high")
 
 
 def point_back(entry, browser):
@@ -3997,6 +4009,71 @@ def point_back(entry, browser):
         safari_set("DownloadsPath", str(QUARANTINE))
     log(f"{browser} downloads into quarantine again")
     notifier.tell(f"{browser} downloads into quarantine again", "", "security-high")
+
+
+def strip_restore_lines(folder):
+    """Take out the lines an earlier quit or uninstall left in user.js for an open browser,
+    so quitting and starting again doesn't pile them up."""
+    user_js = folder / "user.js"
+    try:
+        text = user_js.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return
+    kept = re.sub(rf"^{re.escape(USER_JS_RESTORE)}\n(?:user_pref\(\"browser\.download\.[^\n]*\n?)*", "", text,
+                  flags=re.M)
+    if kept != text:
+        user_js.write_text(kept, encoding="utf-8")
+
+
+def pause_browsers():
+    """Quit from the tray: until vt-quarantine runs again, downloads go to each browser's own
+    folder (a folder the user chose by hand stays as it is). Returns (open browsers that take
+    it at their next start, open browsers that keep saving into quarantine until then)."""
+    try:
+        record = json.loads(BROWSER_SETUP.read_text())
+    except (OSError, ValueError):
+        return [], []
+    restart, stuck = [], []
+    for entry, browser, _where, is_open in drift_checks(record):
+        if entry.get("kept") or entry.get("paused"):
+            continue
+        try:
+            if "profile" in entry:
+                undo_firefox_profile(Path(entry["profile"]), entry.get("before", {}))
+                if is_open():
+                    restart.append(browser)
+            elif is_open():  # Chromium and Safari write their settings over ours while open
+                stuck.append(browser)
+                continue
+            elif "prefs" in entry:
+                undo_chromium_profile(Path(entry["prefs"]), entry.get("before", {}))
+            else:
+                undo_safari(entry.get("before", {}))
+            entry["paused"] = True
+        except (OSError, ValueError, subprocess.CalledProcessError) as e:
+            log(f"could not put back {browser}'s download folder: {e}")
+    save_browser_record(record)
+    return restart, stuck
+
+
+def resume_browser(entry, browser, is_open):
+    """Started again after a quit: this browser downloads into quarantine again, quietly.
+    Chromium and Safari wait until they're closed. True if it has to restart first."""
+    restart = False
+    if "profile" in entry:
+        folder = Path(entry["profile"])
+        strip_restore_lines(folder)
+        setup_firefox_profile(folder)
+        restart = is_open()
+    elif is_open():
+        return False
+    elif "prefs" in entry:
+        setup_chromium_profile(Path(entry["prefs"]))
+    else:
+        safari_set("DownloadsPath", str(QUARANTINE))
+    entry.pop("paused")
+    log(f"{browser} downloads into quarantine again")
+    return restart
 
 
 def save_browser_record(record):
@@ -4092,7 +4169,7 @@ def watch_browsers():
             drift_pass(record)
             if json.dumps(record, sort_keys=True) != before:
                 save_browser_record(record)
-            waiting = bool(still) or any(e.get("put_back") for e, *_ in drift_checks(record))
+            waiting = bool(still) or any(e.get("put_back") or e.get("paused") for e, *_ in drift_checks(record))
             seen, next_full = locks, time.monotonic() + 60
         except Exception as e:
             log(f"browser setup failed: {e}")
@@ -4787,8 +4864,9 @@ def systemd_quote(arg):
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$") + '"'
 
 
-def systemctl(*args, check=True):
-    return subprocess.run(["systemctl", "--user", *args], check=check, capture_output=True, text=True)
+def systemctl(*args, check=True, timeout=None):
+    return subprocess.run(["systemctl", "--user", *args], check=check, capture_output=True, text=True,
+                          timeout=timeout)
 
 
 def start_service():
@@ -5187,6 +5265,30 @@ def set_startup(on):
         winreg.SetValueEx(key, "vt-quarantine", 0, winreg.REG_BINARY, b"\x03\x00\x00\x00" + filetime)
 
 
+def unit_state():
+    """Linux: whether the systemd user service starts at login; None when there is no such
+    service here (a copy that was only run by hand)."""
+    try:
+        if systemctl("cat", "vt-quarantine.service", check=False, timeout=5).returncode:
+            return None
+        return systemctl("is-enabled", "vt-quarantine.service", check=False, timeout=5).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def startup_state():
+    """The tray's "Run on startup": on or off, or None when there is nothing to switch."""
+    return startup_enabled() if WINDOWS else unit_state()
+
+
+def toggle_startup():
+    """Flip it. On Linux enable/disable only, never --now: the running copy stays up."""
+    if WINDOWS:
+        set_startup(not startup_enabled())
+    else:
+        systemctl("disable" if unit_state() else "enable", "vt-quarantine.service", timeout=15)
+
+
 def stop_running():
     """Stop a running instance found through the lock (Windows has no service manager here)."""
     import signal
@@ -5383,7 +5485,7 @@ WATCH_TEXT = {
     "off": "left alone (only the quarantine folder is checked)",
 }
 KEY_SAVED = threading.Event()  # a key was saved, or Quit chosen: wait_for_key looks again at once
-tray = None  # the Windows tray icon, set in run()
+tray = None  # the tray icon (Windows, or a StatusNotifier host on Linux), set in run()
 
 
 def settings():
@@ -5511,6 +5613,8 @@ TRAY_CLASS = "vt-quarantine-tray"
 WM_TRAY = 0x8001       # WM_APP + 1: the icon was clicked
 WM_SHOW_MENU = 0x8002  # sent by the Start menu entry
 MODE_LABELS = (("move", "Move into quarantine"), ("check", "Check only"), ("off", "Off"))
+QUIT_TEXT = ("Your browsers save downloads to their usual folders again (open ones once they restart), and "
+             f"they aren't checked until you start {APP} again. Anything still in quarantine is unlocked.")
 
 
 def tray_menu(mode, extras, startup, waiting_for_key, can_update, documents=False):
@@ -5520,40 +5624,40 @@ def tray_menu(mode, extras, startup, waiting_for_key, can_update, documents=Fals
         rows.append((3, "Enter API key…", set()))
     modes = [(10 + i, label, {"radio", "checked"} if m == mode else {"radio"}) for i, (m, label) in enumerate(MODE_LABELS)]
     folders = [(20, "Add a folder…", set()), (21, "Forget extra folders", set() if extras else {"grayed"})]
-    rows += [None, ("Downloads saved elsewhere", modes), ("Watched folders", folders),
-             (25, "Upload unknown documents", {"checked"} if documents else set()), None,
-             (30, "Run on startup", {"checked"} if startup else set())]
+    rows += [None, ("Other downloads", modes), ("Watched folders", folders),
+             (25, "Upload unknown documents", {"checked"} if documents else set()), None]
+    if startup is not None:  # None: nothing to switch (a copy that isn't set to start at login)
+        rows.append((30, "Run on startup", {"checked"} if startup else set()))
     if can_update:
         rows.append((40, "Check for updates", set()))
     return rows + [None, (50, "Quit", set())]
 
 
-class Tray:
-    """The tray icon: its tooltip says what it's doing, and clicking it opens
-    the settings. Plain Win32 through ctypes, on a thread of its own."""
+class TrayBase:
+    """What the tray icon does, whichever system draws it: its tooltip says what the
+    program is doing, and its menu holds the settings."""
+
+    can_enter_key = True  # is there a key window to open?
 
     def __init__(self):
         self.status, self.waiting_for_key = "Starting…", False
         self.updater = None  # set once run() has one
         self.busy = lambda: False  # set by run(): a download is being checked
         self.quit = threading.Event()
-        self.hwnd = None
-        self.ready = threading.Event()
-
-    def start(self):
-        threading.Thread(target=self.loop, daemon=True).start()
-        self.ready.wait(5)
 
     def set_status(self, status, waiting_for_key=False):
         if (status, waiting_for_key) != (self.status, self.waiting_for_key):
             self.status, self.waiting_for_key = status, waiting_for_key
-            self.notify_icon(1)  # NIM_MODIFY
+            self.status_changed()
 
     def act(self, ident):
         """A menu choice, on a thread of its own (dialogs wait)."""
         try:
             if ident == 2:
-                os.startfile(QUARANTINE)  # our own folder, in Explorer  # noqa: S606  # nosec B606
+                if WINDOWS:
+                    os.startfile(QUARANTINE)  # our own folder, in Explorer  # noqa: S606  # nosec B606
+                else:
+                    open_url(str(QUARANTINE))
             elif ident == 3:
                 if key_window():
                     KEY_SAVED.set()
@@ -5561,7 +5665,10 @@ class Tray:
                 set_watch_mode(MODE_LABELS[ident - 10][0])
             elif ident == 20:
                 folder = pick_folder()
-                if folder and (problem := add_folder(folder)):
+                if folder is False:
+                    notifier.tell("No folder picker here", "Add one from a terminal instead:\n"
+                                  "vt-quarantine --add-folder FOLDER", "dialog-information")
+                elif folder and (problem := add_folder(folder)):
                     notifier.tell("Can't watch that folder", html.escape(problem), "dialog-warning")
                 elif folder:
                     notifier.tell("Now watching", html.escape(folder), "security-high")
@@ -5573,7 +5680,7 @@ class Tray:
                 elif self.confirm_documents():
                     set_upload_documents(True)
             elif ident == 30:
-                set_startup(not startup_enabled())
+                toggle_startup()
             elif ident == 40 and self.updater:
                 self.updater.check(asked=True)
             elif ident == 50 and self.confirm_quit():
@@ -5581,11 +5688,36 @@ class Tray:
                 KEY_SAVED.set()
         except Exception as e:
             log(f"tray: {e}")
+        self.menu_changed()
 
     def menu_rows(self):
         lists = read_watch_list()
-        return tray_menu(watch_mode(), bool(lists["added"] or lists["learned"]), startup_enabled(),
-                         self.waiting_for_key, self.updater is not None, upload_documents())
+        return tray_menu(watch_mode(), bool(lists["added"] or lists["learned"]), startup_state(),
+                         self.waiting_for_key and self.can_enter_key, self.updater is not None,
+                         upload_documents())
+
+    def status_changed(self):
+        """The tooltip text changed."""
+
+    def menu_changed(self):
+        """A choice may have changed the menu."""
+
+
+class Tray(TrayBase):
+    """The Windows tray icon: clicking it opens the menu. Plain Win32 through
+    ctypes, on a thread of its own."""
+
+    def __init__(self):
+        super().__init__()
+        self.hwnd = None
+        self.ready = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.loop, daemon=True).start()
+        self.ready.wait(5)
+
+    def status_changed(self):
+        self.notify_icon(1)  # NIM_MODIFY
 
     # The Win32 side: untestable off Windows, so it only draws and passes clicks on.
 
@@ -5734,8 +5866,7 @@ class Tray:
     def confirm_quit(self):
         busy = " It finishes checking the current download first." if self.busy() else ""
         # MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND; IDYES = 6
-        return self.u.MessageBoxW(None, f"New downloads will wait in quarantine, unchecked, until you start it "
-                                  f"again.{busy}", f"Quit {APP}?", 0x4 | 0x30 | 0x100 | 0x10000) == 6
+        return self.u.MessageBoxW(None, QUIT_TEXT + busy, f"Quit {APP}?", 0x4 | 0x30 | 0x100 | 0x10000) == 6
 
 
 def show_tray_menu(wait):
@@ -5757,6 +5888,245 @@ def show_tray_menu(wait):
     u.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
     u.AllowSetForegroundWindow(pid.value)  # this process was just opened, so it may hand that on
     return bool(u.PostMessageW(hwnd, WM_SHOW_MENU, 0, 0))
+
+
+# --- Tray icon (Linux: StatusNotifierItem + dbusmenu) ------------------------------------
+
+SNI_ITEM, SNI_MENU = "/StatusNotifierItem", "/Menu"
+SNI_IFACE, MENU_IFACE = "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
+SNI_WATCHER = "org.kde.StatusNotifierWatcher"
+SNI_ICON = "security-high"
+MAX_HOSTS = 16  # programs allowed to have asked for the menu
+MENU_SLACK = 0.4  # seconds: a click this soon after the menu opens is the tail of the click that opened it
+
+
+def menu_layout(rows):
+    """dbusmenu items for tray_menu() rows: {id: (properties, [child ids])}, and the ids a click
+    may use. Lines and submenus get ids above 1000, which no choice has."""
+    items, clickable, spare = {0: ({"children-display": ("s", "submenu")}, [])}, set(), iter(range(1001, 2000))
+
+    def add(rows, parent):
+        for row in rows:
+            if row is None:
+                ident, props = next(spare), {"type": ("s", "separator")}
+            elif len(row) == 2:
+                ident, props = next(spare), {"label": ("s", row[0]), "children-display": ("s", "submenu")}
+            else:
+                ident, label, flags = row
+                if "checked" in flags and "radio" not in flags:
+                    label += "  ✓"  # like Windows: a mark only when on (a checkbox would show an empty box)
+                props = {"label": ("s", label), "enabled": ("b", "grayed" not in flags)}
+                if "radio" in flags:
+                    props["toggle-type"] = ("s", "radio")
+                    props["toggle-state"] = ("i", int("checked" in flags))
+                if "grayed" not in flags:
+                    clickable.add(ident)
+            items[ident] = (props, [])
+            items[parent][1].append(ident)
+            if row and len(row) == 2:
+                add(row[1], ident)
+
+    add(rows, 0)
+    return items, clickable
+
+
+def layout_node(items, ident, depth):
+    """One (id, properties, children) node, children as variants, `depth` levels down (-1: all)."""
+    props, kids = items[ident]
+    children = [("(ia{sv}av)", layout_node(items, k, depth - 1)) for k in kids] if depth else []
+    return ident, props, children
+
+
+class SniTray(TrayBase):
+    """The Linux tray icon: a StatusNotifierItem, which KDE Plasma shows itself and GNOME
+    shows with its AppIndicator extension. It talks D-Bus through jeepney on a thread of its
+    own, and with no one to show it, it simply isn't there."""
+
+    can_enter_key = False  # no key window here: --install and the notification ask for it
+
+    def __init__(self):
+        super().__init__()
+        self.router = None
+        self.revision, self.items, self.clickable = 1, {0: ({}, [])}, set()
+        self.hosts = set()  # who has fetched the menu: only they may click in it
+        self.opened_at = 0.0  # when the menu last opened (monotonic)
+        self.ready = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.loop, daemon=True).start()
+        self.ready.wait(5)
+
+    def remove(self):
+        if self.router:
+            with contextlib.suppress(Exception):
+                self.router.close()
+                self.router.conn.close()
+
+    def confirm(self, summary, body, no, yes):
+        """Ask in a notification with two buttons about as long as each other, so they draw the
+        same size. Plasma trims a trailing newline, so <br><br> keeps the text off the buttons.
+        Anything but a clear yes is no."""
+        if notifier is None:
+            return False
+        return notifier.notify(summary, html.escape(body) + "<br><br>", "critical", "dialog-warning",
+                               [("no", no), ("yes", yes)]) == "yes"
+
+    def confirm_documents(self):
+        return self.confirm("Upload unknown documents?", DOCUMENTS_WARNING, "No, keep it off", "Yes, upload them")
+
+    def confirm_quit(self):
+        busy = " It finishes checking the current download first." if self.busy() else ""
+        return self.confirm(f"Quit {APP}?", QUIT_TEXT + busy, "No, keep running", "Yes, quit for now")
+
+    # -- the bus side
+
+    def loop(self):
+        try:
+            from jeepney import MatchRule, message_bus
+            from jeepney.io.threading import DBusRouter, Proxy, open_dbus_connection
+            self.router = DBusRouter(open_dbus_connection("SESSION"))
+            self.name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
+            events = Queue(maxsize=256)
+            bus = Proxy(message_bus, self.router, timeout=10)
+            changed = MatchRule(type="signal", sender="org.freedesktop.DBus", interface="org.freedesktop.DBus",
+                                member="NameOwnerChanged", path="/org/freedesktop/DBus")
+            changed.add_arg_condition(0, SNI_WATCHER)
+            bus.AddMatch(changed)
+            self.filters = [self.router.filter(changed, queue=events),
+                            self.router.filter(MatchRule(type="method_call"), queue=events)]
+            if bus.RequestName(self.name, 0)[0] != 1:
+                raise OSError(f"could not own {self.name}")
+            self.register()
+        except Exception as e:
+            log(f"no tray icon: {e}")
+            self.ready.set()
+            return
+        self.ready.set()
+        while True:
+            msg = events.get()
+            try:
+                self.handle(msg)
+            except Exception as e:
+                log(f"tray: {e}")
+
+    def register(self):
+        """Tell the watcher we're here, if there is one; it tells us when one turns up."""
+        from jeepney import DBusAddress, new_method_call
+        watcher = DBusAddress("/StatusNotifierWatcher", bus_name=SNI_WATCHER, interface=SNI_WATCHER)
+        try:
+            self.router.send_and_get_reply(
+                new_method_call(watcher, "RegisterStatusNotifierItem", "s", (self.name,)), timeout=5)
+        except Exception as e:
+            log(f"tray: no StatusNotifier host yet ({e})")
+
+    def handle(self, msg):
+        from jeepney import HeaderFields, MessageType
+        fields = msg.header.fields
+        if msg.header.message_type == MessageType.signal:  # NameOwnerChanged for the watcher
+            if msg.body[2]:
+                self.register()
+            return
+        path, iface, member = fields.get(HeaderFields.path), fields.get(HeaderFields.interface), \
+            fields.get(HeaderFields.member)
+        if path not in (SNI_ITEM, SNI_MENU):
+            return
+        try:
+            reply = self.call(msg, path, iface, member, fields.get(HeaderFields.sender))
+        except (ValueError, KeyError, IndexError, TypeError):
+            reply = None
+        if reply is not None:
+            self.router.send(reply)
+
+    def call(self, msg, path, iface, member, sender):
+        """The answer to one method call (an error for what isn't ours, None for no answer)."""
+        from jeepney import new_error, new_method_return
+        body = msg.body
+        if iface == "org.freedesktop.DBus.Properties":
+            props = self.properties(body[0]) if member in ("Get", "GetAll") else None
+            if props is None or (member == "Get" and body[1] not in props):
+                return new_error(msg, "org.freedesktop.DBus.Error.UnknownProperty")
+            if member == "Get":
+                return new_method_return(msg, "v", (props[body[1]],))
+            return new_method_return(msg, "a{sv}", (props,))
+        if path == SNI_ITEM and iface == SNI_IFACE and member in ("Activate", "ContextMenu", "SecondaryActivate",
+                                                                    "Scroll"):
+            return new_method_return(msg)  # ItemIsMenu: the host opens the menu itself
+        if path == SNI_MENU and iface == MENU_IFACE:
+            return self.menu_call(msg, member, body, sender)
+        return new_error(msg, "org.freedesktop.DBus.Error.UnknownMethod")
+
+    def properties(self, iface):
+        if iface == SNI_IFACE:
+            return {"Category": ("s", "ApplicationStatus"), "Id": ("s", "vt-quarantine"), "Title": ("s", APP),
+                    "Status": ("s", "Active"), "WindowId": ("u", 0), "IconName": ("s", SNI_ICON),
+                    "IconThemePath": ("s", ""), "IconPixmap": ("a(iiay)", []),
+                    "OverlayIconName": ("s", ""), "OverlayIconPixmap": ("a(iiay)", []),
+                    "AttentionIconName": ("s", ""), "AttentionIconPixmap": ("a(iiay)", []),
+                    "AttentionMovieName": ("s", ""), "ItemIsMenu": ("b", True),
+                    "Menu": ("o", SNI_MENU), "ToolTip": ("(sa(iiay)ss)", (SNI_ICON, [], APP, self.status))}
+        if iface == MENU_IFACE:
+            return {"Version": ("u", 3), "TextDirection": ("s", "ltr"), "Status": ("s", "normal"),
+                    "IconThemePath": ("as", [])}
+        return None
+
+    def refresh(self):
+        self.items, self.clickable = menu_layout(self.menu_rows())
+
+    def menu_call(self, msg, member, body, sender):
+        from jeepney import new_error, new_method_return
+        if member == "GetLayout":
+            if sender is not None and (sender in self.hosts or len(self.hosts) < MAX_HOSTS):
+                self.hosts.add(sender)
+            self.refresh()
+            parent, depth = body[0], body[1]
+            if parent not in self.items:
+                return new_error(msg, "org.freedesktop.DBus.Error.InvalidArgs")
+            return new_method_return(msg, "u(ia{sv}av)", (self.revision, layout_node(self.items, parent, depth)))
+        if member == "GetGroupProperties":
+            wanted = body[0] or list(self.items)
+            return new_method_return(msg, "a(ia{sv})", ([(i, self.items[i][0]) for i in wanted if i in self.items],))
+        if member == "GetProperty":
+            props = self.items.get(body[0], ({},))[0]
+            if body[1] not in props:
+                return new_error(msg, "org.freedesktop.DBus.Error.InvalidArgs")
+            return new_method_return(msg, "v", (props[body[1]],))
+        if member == "AboutToShow":
+            # Only opening the whole menu refetches it: a refetch on a submenu collapses it in GNOME.
+            return new_method_return(msg, "b", (body[0] == 0,))
+        if member == "Event":
+            self.click(sender, body[0], body[1])
+            return new_method_return(msg)
+        if member == "EventGroup":
+            for ident, kind, _data, _time in body[0]:
+                self.click(sender, ident, kind)
+            return new_method_return(msg, "ai", ([],))
+        return new_error(msg, "org.freedesktop.DBus.Error.UnknownMethod")
+
+    def click(self, sender, ident, kind):
+        """A click, if a program that fetched the menu made it on one of its real choices, and
+        not straight after the menu opened (the menu opens under the pointer)."""
+        if ident == 0 and kind == "opened":
+            self.opened_at = time.monotonic()
+        elif kind == "clicked" and sender in self.hosts and ident in self.clickable:
+            if time.monotonic() - self.opened_at < MENU_SLACK:
+                log(f"tray: ignored a click {time.monotonic() - self.opened_at:.2f} s after the menu opened")
+                return
+            threading.Thread(target=self.act, args=(ident,), daemon=True).start()
+
+    # -- signals to the host
+
+    def emit(self, member, signature=None, body=(), path=SNI_ITEM, iface=SNI_IFACE):
+        from jeepney import DBusAddress, new_signal
+        if self.router:
+            with contextlib.suppress(Exception):
+                self.router.send(new_signal(DBusAddress(path, interface=iface), member, signature, body))
+
+    def status_changed(self):
+        self.emit("NewToolTip")
+
+    def menu_changed(self):
+        self.revision += 1
+        self.emit("LayoutUpdated", "ui", (self.revision, 0), SNI_MENU, MENU_IFACE)
 
 
 # --- Scan command ------------------------------------------------------------------
@@ -5911,6 +6281,7 @@ def wait_for_key():
     prompt, warned = None, False
     while not (key := startup_key()):
         if tray and tray.quit.is_set():
+            quit_note(*pause_browsers())
             tray.remove()
             log("quit from the tray icon")
             raise SystemExit(0)
@@ -5957,6 +6328,30 @@ def offer_key_window(saved):
 
 # --- Main --------------------------------------------------------------------
 
+QUIT_WAIT_SECONDS = 120  # after a quit, downloads already on their way into quarantine get this long
+
+
+def quit_ready(idle, since):
+    """After a quit: downloads still being written into quarantine are checked too, for a while."""
+    return (idle and not partial_nearby(QUARANTINE)) or time.monotonic() > since + QUIT_WAIT_SECONDS
+
+
+def quit_note(restart, stuck):
+    """After a quit from the tray: nothing is left locked away. The quit was asked for and the
+    confirm said what happens, so a note only when unchecked downloads were left behind."""
+    unlock_quarantine()
+    if restart or stuck:
+        log(f"quit: {names(restart + stuck)} still save into quarantine until restarted")
+    left = 0
+    with contextlib.suppress(OSError), os.scandir(QUARANTINE) as entries:
+        left = sum(1 for e in entries if is_candidate(e.name) and e.is_file(follow_symlinks=False))
+    if left and notifier:
+        notifier.notify(f"Unchecked download{'s' if left > 1 else ''} left in quarantine",
+                        f"{left} download{'s were' if left > 1 else ' was'} not checked before {APP} quit. "
+                        f"{'They are' if left > 1 else 'It is'} unlocked in {html.escape(str(QUARANTINE))}.",
+                        "normal", "dialog-warning")
+
+
 def run():
     global notifier, api_key, tray
     refuse_root()
@@ -5966,8 +6361,8 @@ def run():
         log("already running")
         return 0
     (DATA_DIR / "pid").write_text(str(os.getpid()))
-    if WINDOWS:
-        tray = Tray()
+    if WINDOWS or not MACOS:
+        tray = Tray() if WINDOWS else SniTray()
         tray.start()
     UPDATING_MARKER.unlink(missing_ok=True)  # it went through, or didn't
     make_quarantine()
@@ -6010,6 +6405,7 @@ def run():
     threading.Thread(target=outside.work, daemon=True).start()
     if tray:
         tray.updater, tray.busy = updater, lambda: bool(q.active)
+    quit_at, paused = None, ([], [])
     while True:
         if tray:
             n = len(q.active)
@@ -6030,10 +6426,16 @@ def run():
             log("this program was replaced (a package upgraded by hand?)")
             updater.restart.set()
         quitting = tray is not None and tray.quit.is_set()
+        if quitting and quit_at is None:  # browsers first, so no new download lands in quarantine
+            quit_at, paused = time.monotonic(), pause_browsers()
         if updater.restart.is_set() or quitting:
             with q.lock:
                 idle = not q.active
+            if quitting:
+                idle = quit_ready(idle, quit_at)
             if idle:  # never in the middle of checking a download
+                if quitting:
+                    quit_note(*paused)
                 if tray:
                     tray.remove()
                 if quitting:

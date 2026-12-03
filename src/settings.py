@@ -9,7 +9,7 @@ WATCH_TEXT = {
     "off": "left alone (only the quarantine folder is checked)",
 }
 KEY_SAVED = threading.Event()  # a key was saved, or Quit chosen: wait_for_key looks again at once
-tray = None  # the Windows tray icon, set in run()
+tray = None  # the tray icon (Windows, or a StatusNotifier host on Linux), set in run()
 
 
 def settings():
@@ -137,6 +137,8 @@ TRAY_CLASS = "vt-quarantine-tray"
 WM_TRAY = 0x8001       # WM_APP + 1: the icon was clicked
 WM_SHOW_MENU = 0x8002  # sent by the Start menu entry
 MODE_LABELS = (("move", "Move into quarantine"), ("check", "Check only"), ("off", "Off"))
+QUIT_TEXT = ("Your browsers save downloads to their usual folders again (open ones once they restart), and "
+             f"they aren't checked until you start {APP} again. Anything still in quarantine is unlocked.")
 
 
 def tray_menu(mode, extras, startup, waiting_for_key, can_update, documents=False):
@@ -146,40 +148,40 @@ def tray_menu(mode, extras, startup, waiting_for_key, can_update, documents=Fals
         rows.append((3, "Enter API key…", set()))
     modes = [(10 + i, label, {"radio", "checked"} if m == mode else {"radio"}) for i, (m, label) in enumerate(MODE_LABELS)]
     folders = [(20, "Add a folder…", set()), (21, "Forget extra folders", set() if extras else {"grayed"})]
-    rows += [None, ("Downloads saved elsewhere", modes), ("Watched folders", folders),
-             (25, "Upload unknown documents", {"checked"} if documents else set()), None,
-             (30, "Run on startup", {"checked"} if startup else set())]
+    rows += [None, ("Other downloads", modes), ("Watched folders", folders),
+             (25, "Upload unknown documents", {"checked"} if documents else set()), None]
+    if startup is not None:  # None: nothing to switch (a copy that isn't set to start at login)
+        rows.append((30, "Run on startup", {"checked"} if startup else set()))
     if can_update:
         rows.append((40, "Check for updates", set()))
     return rows + [None, (50, "Quit", set())]
 
 
-class Tray:
-    """The tray icon: its tooltip says what it's doing, and clicking it opens
-    the settings. Plain Win32 through ctypes, on a thread of its own."""
+class TrayBase:
+    """What the tray icon does, whichever system draws it: its tooltip says what the
+    program is doing, and its menu holds the settings."""
+
+    can_enter_key = True  # is there a key window to open?
 
     def __init__(self):
         self.status, self.waiting_for_key = "Starting…", False
         self.updater = None  # set once run() has one
         self.busy = lambda: False  # set by run(): a download is being checked
         self.quit = threading.Event()
-        self.hwnd = None
-        self.ready = threading.Event()
-
-    def start(self):
-        threading.Thread(target=self.loop, daemon=True).start()
-        self.ready.wait(5)
 
     def set_status(self, status, waiting_for_key=False):
         if (status, waiting_for_key) != (self.status, self.waiting_for_key):
             self.status, self.waiting_for_key = status, waiting_for_key
-            self.notify_icon(1)  # NIM_MODIFY
+            self.status_changed()
 
     def act(self, ident):
         """A menu choice, on a thread of its own (dialogs wait)."""
         try:
             if ident == 2:
-                os.startfile(QUARANTINE)  # our own folder, in Explorer  # noqa: S606  # nosec B606
+                if WINDOWS:
+                    os.startfile(QUARANTINE)  # our own folder, in Explorer  # noqa: S606  # nosec B606
+                else:
+                    open_url(str(QUARANTINE))
             elif ident == 3:
                 if key_window():
                     KEY_SAVED.set()
@@ -187,7 +189,10 @@ class Tray:
                 set_watch_mode(MODE_LABELS[ident - 10][0])
             elif ident == 20:
                 folder = pick_folder()
-                if folder and (problem := add_folder(folder)):
+                if folder is False:
+                    notifier.tell("No folder picker here", "Add one from a terminal instead:\n"
+                                  "vt-quarantine --add-folder FOLDER", "dialog-information")
+                elif folder and (problem := add_folder(folder)):
                     notifier.tell("Can't watch that folder", html.escape(problem), "dialog-warning")
                 elif folder:
                     notifier.tell("Now watching", html.escape(folder), "security-high")
@@ -199,7 +204,7 @@ class Tray:
                 elif self.confirm_documents():
                     set_upload_documents(True)
             elif ident == 30:
-                set_startup(not startup_enabled())
+                toggle_startup()
             elif ident == 40 and self.updater:
                 self.updater.check(asked=True)
             elif ident == 50 and self.confirm_quit():
@@ -207,11 +212,36 @@ class Tray:
                 KEY_SAVED.set()
         except Exception as e:
             log(f"tray: {e}")
+        self.menu_changed()
 
     def menu_rows(self):
         lists = read_watch_list()
-        return tray_menu(watch_mode(), bool(lists["added"] or lists["learned"]), startup_enabled(),
-                         self.waiting_for_key, self.updater is not None, upload_documents())
+        return tray_menu(watch_mode(), bool(lists["added"] or lists["learned"]), startup_state(),
+                         self.waiting_for_key and self.can_enter_key, self.updater is not None,
+                         upload_documents())
+
+    def status_changed(self):
+        """The tooltip text changed."""
+
+    def menu_changed(self):
+        """A choice may have changed the menu."""
+
+
+class Tray(TrayBase):
+    """The Windows tray icon: clicking it opens the menu. Plain Win32 through
+    ctypes, on a thread of its own."""
+
+    def __init__(self):
+        super().__init__()
+        self.hwnd = None
+        self.ready = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.loop, daemon=True).start()
+        self.ready.wait(5)
+
+    def status_changed(self):
+        self.notify_icon(1)  # NIM_MODIFY
 
     # The Win32 side: untestable off Windows, so it only draws and passes clicks on.
 
@@ -360,8 +390,7 @@ class Tray:
     def confirm_quit(self):
         busy = " It finishes checking the current download first." if self.busy() else ""
         # MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND; IDYES = 6
-        return self.u.MessageBoxW(None, f"New downloads will wait in quarantine, unchecked, until you start it "
-                                  f"again.{busy}", f"Quit {APP}?", 0x4 | 0x30 | 0x100 | 0x10000) == 6
+        return self.u.MessageBoxW(None, QUIT_TEXT + busy, f"Quit {APP}?", 0x4 | 0x30 | 0x100 | 0x10000) == 6
 
 
 def show_tray_menu(wait):

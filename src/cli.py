@@ -153,6 +153,7 @@ def wait_for_key():
     prompt, warned = None, False
     while not (key := startup_key()):
         if tray and tray.quit.is_set():
+            quit_note(*pause_browsers())
             tray.remove()
             log("quit from the tray icon")
             raise SystemExit(0)
@@ -199,6 +200,30 @@ def offer_key_window(saved):
 
 # --- Main --------------------------------------------------------------------
 
+QUIT_WAIT_SECONDS = 120  # after a quit, downloads already on their way into quarantine get this long
+
+
+def quit_ready(idle, since):
+    """After a quit: downloads still being written into quarantine are checked too, for a while."""
+    return (idle and not partial_nearby(QUARANTINE)) or time.monotonic() > since + QUIT_WAIT_SECONDS
+
+
+def quit_note(restart, stuck):
+    """After a quit from the tray: nothing is left locked away. The quit was asked for and the
+    confirm said what happens, so a note only when unchecked downloads were left behind."""
+    unlock_quarantine()
+    if restart or stuck:
+        log(f"quit: {names(restart + stuck)} still save into quarantine until restarted")
+    left = 0
+    with contextlib.suppress(OSError), os.scandir(QUARANTINE) as entries:
+        left = sum(1 for e in entries if is_candidate(e.name) and e.is_file(follow_symlinks=False))
+    if left and notifier:
+        notifier.notify(f"Unchecked download{'s' if left > 1 else ''} left in quarantine",
+                        f"{left} download{'s were' if left > 1 else ' was'} not checked before {APP} quit. "
+                        f"{'They are' if left > 1 else 'It is'} unlocked in {html.escape(str(QUARANTINE))}.",
+                        "normal", "dialog-warning")
+
+
 def run():
     global notifier, api_key, tray
     refuse_root()
@@ -208,8 +233,8 @@ def run():
         log("already running")
         return 0
     (DATA_DIR / "pid").write_text(str(os.getpid()))
-    if WINDOWS:
-        tray = Tray()
+    if WINDOWS or not MACOS:
+        tray = Tray() if WINDOWS else SniTray()
         tray.start()
     UPDATING_MARKER.unlink(missing_ok=True)  # it went through, or didn't
     make_quarantine()
@@ -252,6 +277,7 @@ def run():
     threading.Thread(target=outside.work, daemon=True).start()
     if tray:
         tray.updater, tray.busy = updater, lambda: bool(q.active)
+    quit_at, paused = None, ([], [])
     while True:
         if tray:
             n = len(q.active)
@@ -272,10 +298,16 @@ def run():
             log("this program was replaced (a package upgraded by hand?)")
             updater.restart.set()
         quitting = tray is not None and tray.quit.is_set()
+        if quitting and quit_at is None:  # browsers first, so no new download lands in quarantine
+            quit_at, paused = time.monotonic(), pause_browsers()
         if updater.restart.is_set() or quitting:
             with q.lock:
                 idle = not q.active
+            if quitting:
+                idle = quit_ready(idle, quit_at)
             if idle:  # never in the middle of checking a download
+                if quitting:
+                    quit_note(*paused)
                 if tray:
                     tray.remove()
                 if quitting:
