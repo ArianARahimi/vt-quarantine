@@ -823,7 +823,7 @@ def install():
     print(f"""
 vt-quarantine is running and starts automatically when you sign in.
 
-It sets up {'Safari, ' if MACOS else ''}Chrome, Edge, Brave, Opera, Chromium, Vivaldi, Firefox,
+It sets up {'Safari, ' if MACOS else ''}Chrome, Brave, Opera, Chromium, Vivaldi, Firefox,
 Waterfox, LibreWolf and Floorp by itself: restart any that are open.
 Any other browser: set its download folder to
     {QUARANTINE}

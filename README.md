@@ -24,7 +24,7 @@ you, with its report a click away.
 
 - **Free and open source** (MIT), for **Windows 10/11, macOS and Linux**
 - **Runs in the background:** you only hear from it through desktop notifications
-- **Sets up your browsers by itself:** Chrome, Edge, Firefox, Safari, Brave and more
+- **Sets up your browsers by itself:** Chrome, Firefox, Safari, Brave and more
 - **Careful by default:** files stay locked until they're checked, and private
   files are never uploaded without asking
 
@@ -45,7 +45,7 @@ vt-quarantine asks for it the first time.
 ### Windows
 
 1. Click **Download Windows** above, and open the file.
-2. If Edge holds it ("not commonly downloaded"): **⋯ → Keep → Keep anyway**.
+2. If SmartScreen appears: **More info → Run anyway**.
 3. Paste your API key.
 
 ### Linux
@@ -207,20 +207,20 @@ deleted. Files left in quarantine are unlocked, never deleted.
 Tested on a real Windows 11 (in a virtual machine): installing, the API key
 window, notifications and their buttons, checking downloads (with Windows'
 own certificate check), locking files, the quarantine folder (hidden, and made
-again if deleted), browser setup for Chrome, Edge, Brave and Opera GX (with
+again if deleted), browser setup for Chrome, Brave and Opera GX (with
 "Always open files of this type" turned off again), waiting while
 something is fullscreen, the clipboard, upgrading by hand (the key is kept),
 updating itself (2.2.3 to 2.3.0) and uninstalling.
 
-- **The installer is unsigned.** Edge holds the download ("isn't commonly
-  downloaded": **⋯ → Keep → Keep anyway**) until it's code-signed and known.
+- **The installer is unsigned.** SmartScreen warns once (**More info → Run
+  anyway**) until it's code-signed and known.
 - **Firefox, Waterfox, LibreWolf, Floorp, Chromium, Vivaldi and Opera** are set
   up the same way as the tested browsers, but only unit tests have run them.
 - **Opera GX asks where to save programs** (.exe, .msi) even with "Ask where to
   save" off, and Opera probably does too. The box opens in the quarantine
   folder, so Save keeps the file in quarantine; other downloads go there
   without asking.
-- **Uninstalling while a Chromium-based browser (Chrome, Edge, Brave, Opera) is open
+- **Uninstalling while a Chromium-based browser (Chrome, Brave, Opera) is open
   leaves its downloads going to the quarantine folder**, since it would write
   the old setting back over the change. The folder is then left in sight in
   your Downloads folder; set the browser's download folder back in its
@@ -251,7 +251,7 @@ ones with Upload.
 
 - **The app is untested on Apple silicon Macs** (M1 and later). It carries a
   Python built for them, which should run, but no one has tried it yet.
-- **Brave, Edge, Opera, Vivaldi, Chromium and LibreWolf are untested on a Mac**;
+- **Brave, Opera, Vivaldi, Chromium and LibreWolf are untested on a Mac**;
   they use the same code as Chrome and Firefox.
 - **The app is unsigned**, so it needs Open Anyway the first time. A signed app
   needs an Apple Developer membership.
@@ -287,7 +287,7 @@ ones with Upload.
 - **Browser setup on Linux has run for real with Brave (Flatpak) on KDE
   Plasma**: set up while closed (also after it was killed), a real download
   went through quarantine, and uninstalling put it back. Chrome, Chromium,
-  Vivaldi, Opera and Edge use the same code with their own folders (including
+  Vivaldi and Opera use the same code with their own folders (including
   Flatpak and the Chromium Snap), tested in unit tests only. The default browser
   is found through `xdg-settings`.
 - **Remove the package only after `vt-quarantine --uninstall`.** Otherwise it

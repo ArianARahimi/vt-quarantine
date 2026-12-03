@@ -7,12 +7,10 @@ The details behind the [README](../README.md): how browsers are set up, what hap
 Your browsers need to save downloads into the quarantine folder. vt-quarantine
 sets up **every browser it finds**, in every profile, by itself:
 
-- **Chrome, Edge, Brave, Opera, Opera GX, Chromium and Vivaldi** while they're
+- **Chrome, Brave, Opera, Opera GX, Chromium and Vivaldi** while they're
   closed. One that's open is set up the moment you close it, so restart it once.
   "Ask where to save each file" is turned off, since a save box lets a download
-  land anywhere. Edge never quite closes on Windows (Startup boost keeps it
-  running without a window), so vt-quarantine ends that window-less process to
-  change the setting; it starts again with Edge.
+  land anywhere.
 - **Firefox, Waterfox, LibreWolf and Floorp** take the setting at their next
   start.
 - **Safari** (macOS) while it's closed, like Chrome. "Open “safe” files after
@@ -42,7 +40,7 @@ settings back as they were.
 | macOS | `~/Downloads/.quarantine` |
 | Linux | `~/Downloads/.quarantine` (follows `XDG_DOWNLOAD_DIR`) |
 
-- **Chrome, Edge, Brave, Vivaldi, Opera:** Settings → Downloads → Location →
+- **Chrome, Brave, Vivaldi, Opera:** Settings → Downloads → Location →
   Change. Turn off "Ask where to save each file".
 - **Firefox, Waterfox, LibreWolf:** Settings → General → Downloads → Save files
   to → Browse. Or add [`browser/user.js`](browser/user.js) to your profile's

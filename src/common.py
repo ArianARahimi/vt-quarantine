@@ -97,12 +97,12 @@ DOCUMENT_EXT = {
     ".odt", ".ods", ".odp", ".odg", ".pub", ".one", ".vsd", ".vsdx",
 }
 
-# Downloads still in progress: Firefox (.part), Chrome/Edge/Brave/Vivaldi
-# (.crdownload), Opera (.opdownload), Safari (.download), old Edge (.partial).
-PARTIAL_SUFFIXES = (".part", ".crdownload", ".opdownload", ".download", ".partial")
+# Downloads still in progress: Firefox (.part), Chrome/Brave/Vivaldi
+# (.crdownload), Opera (.opdownload), Safari (.download).
+PARTIAL_SUFFIXES = (".part", ".crdownload", ".opdownload", ".download")
 # Folder metadata the file manager may drop into the quarantine folder.
 IGNORED_NAMES = {"desktop.ini", "thumbs.db", ".directory", ".ds_store"}
-# Chrome, Edge and Brave download into "<random uuid>.tmp" while their "Save as" box
+# Chrome and Brave download into "<random uuid>.tmp" while their "Save as" box
 # is open or a warning waits for an answer, and rename it when that's settled.
 CHROMIUM_PENDING = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp")
 

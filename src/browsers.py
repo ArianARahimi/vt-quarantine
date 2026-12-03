@@ -251,7 +251,6 @@ def chromium_roots():
         base = Path(os.environ.get("LOCALAPPDATA") or HOME / "AppData" / "Local")
         roaming = Path(os.environ.get("APPDATA") or HOME / "AppData" / "Roaming")
         return [("Chrome", base / "Google" / "Chrome" / "User Data"),
-                ("Edge", base / "Microsoft" / "Edge" / "User Data"),
                 ("Chrome", base / "Google" / "Chrome Beta" / "User Data"),
                 ("Chrome", base / "Google" / "Chrome SxS" / "User Data"),
                 ("Chromium", base / "Chromium" / "User Data"),
@@ -262,7 +261,6 @@ def chromium_roots():
     if MACOS:
         base = HOME / "Library" / "Application Support"
         return [("Chrome", base / "Google" / "Chrome"), ("Chrome", base / "Google" / "Chrome Beta"),
-                ("Edge", base / "Microsoft Edge"),
                 ("Chromium", base / "Chromium"), ("Brave", base / "BraveSoftware" / "Brave-Browser"),
                 ("Vivaldi", base / "Vivaldi"), ("Opera", base / "com.operasoftware.Opera"),
                 ("Opera GX", base / "com.operasoftware.OperaGX")]
@@ -272,7 +270,6 @@ def chromium_roots():
             ("Chrome", config / "google-chrome-unstable"), ("Chromium", config / "chromium"),
             ("Brave", config / "BraveSoftware" / "Brave-Browser"), ("Vivaldi", config / "vivaldi"),
             ("Opera", config / "opera"), ("Opera", flatpak / "com.opera.Opera" / "config" / "opera"),
-            ("Edge", config / "microsoft-edge"), ("Edge", flatpak / "com.microsoft.Edge" / "config" / "microsoft-edge"),
             ("Chrome", flatpak / "com.google.Chrome" / "config" / "google-chrome"),
             ("Chromium", flatpak / "org.chromium.Chromium" / "config" / "chromium"),
             ("Brave", flatpak / "com.brave.Browser" / "config" / "BraveSoftware" / "Brave-Browser"),
@@ -296,110 +293,6 @@ def chromium_profiles():
             if prefs.is_file():
                 found.append((browser, root, prefs))
     return found
-
-
-# Edge on Windows: its Startup boost keeps it running with no window, so it's
-# ended (only then) to change its settings.
-def windows_processes():
-    """Windows: {pid: (exe name, parent pid)} of every running process."""
-    import ctypes
-    from ctypes import wintypes as w
-
-    class PROCESSENTRY32W(ctypes.Structure):
-        _fields_ = [("dwSize", w.DWORD), ("cntUsage", w.DWORD), ("th32ProcessID", w.DWORD),
-                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", w.DWORD),
-                    ("cntThreads", w.DWORD), ("th32ParentProcessID", w.DWORD),
-                    ("pcPriClassBase", ctypes.c_long), ("dwFlags", w.DWORD), ("szExeFile", w.WCHAR * 260)]
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.CreateToolhelp32Snapshot.restype = w.HANDLE
-    kernel32.CloseHandle.argtypes = (w.HANDLE,)
-    snap = kernel32.CreateToolhelp32Snapshot(0x2, 0)  # TH32CS_SNAPPROCESS
-    found = {}
-    entry = PROCESSENTRY32W(ctypes.sizeof(PROCESSENTRY32W))
-    ok = kernel32.Process32FirstW(w.HANDLE(snap), ctypes.byref(entry))
-    while ok:
-        found[entry.th32ProcessID] = (entry.szExeFile.lower(), entry.th32ParentProcessID)
-        ok = kernel32.Process32NextW(w.HANDLE(snap), ctypes.byref(entry))
-    kernel32.CloseHandle(w.HANDLE(snap))
-    return found
-
-
-def visible_window_pids():
-    """Windows: the processes with a visible window on this desktop, or None if
-    this program can't see the desktop (then it can't tell)."""
-    import ctypes
-    from ctypes import wintypes as w
-    user32 = ctypes.WinDLL("user32")
-    user32.GetShellWindow.restype = w.HWND
-    if not user32.GetShellWindow():
-        return None
-    pids = set()
-
-    @ctypes.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
-    def each(hwnd, _):
-        if user32.IsWindowVisible(hwnd):
-            pid = w.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-            pids.add(pid.value)
-        return True
-
-    user32.EnumWindows(each, 0)
-    return pids
-
-
-def end_edge_in_background():
-    """Windows: Edge's Startup boost keeps it running with no window, so it's never
-    closed long enough to be set up. If that's all that runs of it, end it (it
-    starts again with Edge, or at the next sign-in) and return True."""
-    import ctypes
-    procs = windows_processes()
-    edge = {pid for pid, (name, _) in procs.items() if name == "msedge.exe"}
-    if not edge:
-        return False
-    shown = visible_window_pids()
-    if shown is None or edge & shown:
-        return False
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = ctypes.c_void_p
-    for pid in edge:
-        if procs[pid][1] in edge:
-            continue  # a helper: goes with the main one
-        handle = kernel32.OpenProcess(0x0001, False, pid)  # PROCESS_TERMINATE
-        if handle:
-            kernel32.TerminateProcess(ctypes.c_void_p(handle), 0)
-            kernel32.CloseHandle(ctypes.c_void_p(handle))
-    log("ended Edge's window-less Startup boost process to change its settings")
-    return True
-
-
-def wait_closed(root, seconds=10):
-    """Wait for a browser that was just ended to let go of its lock."""
-    for _ in range(int(seconds / 0.2)):
-        if not chromium_running(root):
-            return True
-        time.sleep(0.2)
-    return False
-
-
-def mark_clean_exit(prefs):
-    """After ending Edge that way: its profile says it quit normally, so it doesn't
-    offer to restore pages it never showed."""
-    data = json.loads(prefs.read_text(encoding="utf-8"))
-    profile = data.setdefault("profile", {})
-    if isinstance(profile, dict) and profile.get("exit_type") != "Normal":
-        profile["exit_type"] = "Normal"
-        profile["exited_cleanly"] = True
-        write_json(prefs, data)
-
-
-def edge_on_windows(browser):
-    return WINDOWS and browser == "Edge"
-
-
-def end_edge(root):
-    """Edge never closes for good (Startup boost): end it while it has no window."""
-    return end_edge_in_background() and wait_closed(root)
 
 
 def flatpak_app(folder):
@@ -502,10 +395,6 @@ def setup_chromium_profile(prefs):
     return before
 
 
-def chromium_wants_auto_open(prefs):
-    return bool(chromium_download(prefs).get("extensions_to_open"))
-
-
 def chromium_auto_open_off(prefs):
     """Empty a closed Chromium-based browser's list of file types it opens by itself
     once downloaded. True if there was one."""
@@ -585,7 +474,7 @@ def undo_safari(before):
 # ProgId on Windows, a bundle id on macOS), most specific first.
 BROWSER_NAMES = (("waterfox", "Waterfox"), ("librewolf", "LibreWolf"), ("floorp", "Floorp"),
                  ("firefox", "Firefox"), ("chromium", "Chromium"), ("chrome", "Chrome"),
-                 ("brave", "Brave"), ("edge", "Edge"), ("vivaldi", "Vivaldi"), ("operagx", "Opera GX"),
+                 ("brave", "Brave"), ("vivaldi", "Vivaldi"), ("operagx", "Opera GX"),
                  ("opera", "Opera"),
                  ("safari", "Safari"))
 FIREFOX_BASED = ("Firefox", "Waterfox", "LibreWolf", "Floorp")
@@ -640,6 +529,7 @@ def browser_pass(record):
     covered)."""
     record.setdefault("firefox", [])
     record.setdefault("chromium", [])
+    drop_edge(record)
     set_up, waiting, covered = [], [], []
     setup_new_firefox(record, set_up, waiting, covered)
     firefox_auto_open_pass(record)
@@ -648,6 +538,19 @@ def browser_pass(record):
     if MACOS:
         safari_pass(record, set_up, waiting, covered)
     return set_up, waiting, covered
+
+
+def drop_edge(record):
+    """Edge isn't supported: a profile an earlier version set up gets its folder back
+    (if it's closed) and is forgotten."""
+    for entry in [e for e in record["chromium"] if e.get("browser") == "Edge"]:
+        prefs = Path(entry["prefs"])
+        try:
+            if prefs.is_file() and not chromium_running(chromium_root(prefs)):
+                undo_chromium_profile(prefs, entry.get("before", {}))
+        except (OSError, ValueError) as e:
+            log(f"could not put back Edge's download folder: {e}")
+        record["chromium"].remove(entry)
 
 
 def safari_pass(record, set_up, waiting, covered):
@@ -717,11 +620,7 @@ def chromium_auto_open_pass(record):
             continue
         try:
             if chromium_running(root):
-                # Edge is ended only once it has saved a list of types to open.
-                if not (edge_on_windows(entry.get("browser")) and chromium_wants_auto_open(prefs)
-                        and end_edge(root)):
-                    continue
-                mark_clean_exit(prefs)
+                continue
             if chromium_auto_open_off(prefs):
                 log(f"{prefs.parent}: downloads no longer open by themselves")
         except (OSError, ValueError) as e:
@@ -739,11 +638,8 @@ def setup_new_chromium(record, set_up, waiting, covered):
             log(f"{browser} profile {prefs.parent} already saves into quarantine: looked after from now on")
             continue
         if chromium_running(root):  # asked once: on Flatpak each check starts a process
-            if not (edge_on_windows(browser) and end_edge(root)):
-                waiting.append(browser)
-                continue
-            with contextlib.suppress(OSError, ValueError):
-                mark_clean_exit(prefs)
+            waiting.append(browser)
+            continue
         try:
             before = setup_chromium_profile(prefs)
         except (OSError, ValueError) as e:
