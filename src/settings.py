@@ -88,47 +88,49 @@ def pick_folder():
 
 
 def windows_pick_folder(title):
-    """Windows' own folder dialog (shell32), with no helper program."""
+    """Windows' own folder dialog (the Explorer-style one, which follows dark mode)."""
     import ctypes
+    import uuid
     from ctypes import wintypes as w
 
-    class BrowseInfo(ctypes.Structure):
-        _fields_ = [("hwndOwner", w.HWND), ("pidlRoot", ctypes.c_void_p), ("pszDisplayName", w.LPWSTR),
-                    ("lpszTitle", w.LPCWSTR), ("ulFlags", w.UINT), ("lpfn", ctypes.c_void_p),
-                    ("lParam", w.LPARAM), ("iImage", ctypes.c_int)]
+    def guid(text):
+        return (ctypes.c_byte * 16).from_buffer_copy(uuid.UUID(text).bytes_le)
 
-    shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
-    shell32.SHBrowseForFolderW.restype = ctypes.c_void_p
-    shell32.SHBrowseForFolderW.argtypes = (ctypes.POINTER(BrowseInfo),)
-    shell32.SHGetPathFromIDListW.argtypes = (ctypes.c_void_p, w.LPWSTR)
+    def call(obj, index, *args):
+        """Method `index` of a COM object's vtable; a failed HRESULT raises OSError.
+        Each argument goes as a pointer-sized value (handles, flags, pointers)."""
+        vtable = ctypes.cast(obj, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+        proto = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *(ctypes.c_void_p for _ in args))
+        return proto(vtable[index])(obj, *args)
+
+    ole32 = ctypes.WinDLL("ole32")
+    ole32.CoCreateInstance.argtypes = (ctypes.c_void_p, ctypes.c_void_p, w.DWORD, ctypes.c_void_p, ctypes.c_void_p)
+    ole32.CoCreateInstance.restype = ctypes.HRESULT
     ole32.CoTaskMemFree.argtypes = (ctypes.c_void_p,)
-    user32 = ctypes.WinDLL("user32")
-    user32.SetWindowPos.argtypes = (w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, w.UINT)
-    user32.SetForegroundWindow.argtypes = (w.HWND,)
-
-    @ctypes.WINFUNCTYPE(ctypes.c_int, w.HWND, w.UINT, w.LPARAM, w.LPARAM)
-    def on_event(hwnd, msg, lparam, data):
-        # Opened from a notification, the dialog would come up behind other windows:
-        # put it above them once (topmost, then not), then ask for the keyboard.
-        if msg == 1:  # BFFM_INITIALIZED
-            flags = 0x0001 | 0x0002 | 0x0040  # SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW
-            user32.SetWindowPos(hwnd, w.HWND(-1), 0, 0, 0, 0, flags)
-            user32.SetWindowPos(hwnd, w.HWND(-2), 0, 0, 0, 0, flags)
-            user32.SetForegroundWindow(hwnd)
-        return 0
-
-    ole32.CoInitialize(None)
-    name = ctypes.create_unicode_buffer(260)
-    # BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE
-    info = BrowseInfo(None, None, ctypes.cast(name, w.LPWSTR), title, 0x0001 | 0x0040,
-                      ctypes.cast(on_event, ctypes.c_void_p), 0, 0)
-    pidl = shell32.SHBrowseForFolderW(ctypes.byref(info))
-    if not pidl:
+    ole32.CoInitializeEx(None, 2)  # COINIT_APARTMENTTHREADED
+    dialog, item, path = ctypes.c_void_p(), ctypes.c_void_p(), w.LPWSTR()
+    try:
+        ole32.CoCreateInstance(ctypes.byref(guid("DC1C5A9C-E88A-4DDE-A5A1-60F82A20AEF7")), None, 1,  # FileOpenDialog
+                               ctypes.byref(guid("D57C7288-D4AD-4768-BE02-9D969532D960")), ctypes.byref(dialog))
+        call(dialog, 9, 0x20 | 0x40 | 0x800)  # SetOptions: PICKFOLDERS, FORCEFILESYSTEM, PATHMUSTEXIST
+        caption = ctypes.create_unicode_buffer(title)
+        call(dialog, 17, ctypes.addressof(caption))  # SetTitle
+        try:
+            call(dialog, 3, None)  # Show
+        except OSError:
+            return None  # cancelled (or it couldn't open)
+        call(dialog, 20, ctypes.addressof(item))  # GetResult: an IShellItem
+        call(item, 5, 0x80058000, ctypes.addressof(path))  # GetDisplayName(SIGDN_FILESYSPATH)
+        return path.value or None
+    except OSError as e:
+        log(f"folder dialog: {e}")
         return None
-    path = ctypes.create_unicode_buffer(260)
-    ok = shell32.SHGetPathFromIDListW(pidl, path)
-    ole32.CoTaskMemFree(pidl)
-    return path.value if ok and path.value else None
+    finally:
+        if path:
+            ole32.CoTaskMemFree(path)
+        for obj in (item, dialog):
+            if obj:
+                call(obj, 2)  # Release (its count, not an HRESULT, but never negative)
 
 
 # --- Tray icon (Windows) ---------------------------------------------------------------
@@ -357,6 +359,7 @@ class Tray(TrayBase):
             ident.cbSize, ident.hWnd, ident.uID = ctypes.sizeof(ident), self.hwnd, 1
             if self.s.Shell_NotifyIconGetRect(ctypes.byref(ident), ctypes.byref(rect)) == 0:
                 point.x, point.y = (rect.left + rect.right) // 2, rect.top
+        match_menus_to_theme()  # each time: the theme may have changed since
         u.SetForegroundWindow(self.hwnd)  # or the menu wouldn't close on a click elsewhere
         # TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN
         choice = u.TrackPopupMenu(menu, 0x100 | 0x80 | 0x2 | 0x20, point.x, point.y, 0, self.hwnd, None)

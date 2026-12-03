@@ -214,6 +214,8 @@ updating itself (2.2.3 to 2.3.0) and uninstalling.
 
 - **The installer is unsigned.** SmartScreen warns once (**More info → Run
   anyway**) until it's code-signed and known.
+- **The Quit and warning boxes stay light in dark mode.** The tray menu, the API
+  key window and the folder picker follow it.
 - **Firefox, Waterfox, LibreWolf, Floorp, Chromium, Vivaldi and Opera** are set
   up the same way as the tested browsers, but only unit tests have run them.
 - **Opera GX asks where to save programs** (.exe, .msi) even with "Ask where to

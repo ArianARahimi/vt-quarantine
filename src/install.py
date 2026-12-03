@@ -99,6 +99,34 @@ def mac_key_dialog():
         return True
 
 
+def windows_dark():
+    """Windows: are apps set to dark mode (Settings > Personalization > Colors)?"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+def match_menus_to_theme():
+    """Windows 10 1903+: this process's menus dark or light like the system. uxtheme's
+    SetPreferredAppMode (ordinal 135) and FlushMenuThemes (136) are undocumented, so
+    they're only used where they exist; on failure menus stay light."""
+    import ctypes
+    if sys.getwindowsversion().build < 18362:
+        return
+    try:
+        uxtheme = ctypes.WinDLL("uxtheme")
+        set_mode, flush = uxtheme[135], uxtheme[136]
+        set_mode.restype, set_mode.argtypes = ctypes.c_int, (ctypes.c_int,)
+        set_mode(2 if windows_dark() else 3)  # ForceDark, ForceLight
+        flush()
+    except (OSError, AttributeError) as e:
+        log(f"menus can't follow dark mode: {e}")
+
+
 def key_dialog():
     """Windows: a small window to paste the API key into (hidden like a password),
     with the steps to get one. Plain Win32 through ctypes. True if a key was saved."""
@@ -123,6 +151,7 @@ def key_dialog():
             ("KillTimer", w.BOOL, (w.HWND, ctypes.c_size_t)),
             ("EndDialog", w.BOOL, (w.HWND, LRESULT)),
             ("GetSysColorBrush", w.HANDLE, (ctypes.c_int,)),
+            ("RedrawWindow", w.BOOL, (w.HWND, ctypes.c_void_p, ctypes.c_void_p, w.UINT)),
             ("LoadImageW", w.HANDLE, (w.HINSTANCE, w.LPCWSTR, w.UINT, ctypes.c_int, ctypes.c_int, w.UINT))):
         fn = getattr(user32, name)
         fn.restype, fn.argtypes = res, args
@@ -160,7 +189,12 @@ def key_dialog():
         user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
     comctl32 = ctypes.WinDLL("comctl32")
     gdi32 = ctypes.WinDLL("gdi32")
-    gdi32.SetTextColor.argtypes = gdi32.SetBkMode.argtypes = (w.HDC, w.DWORD)
+    gdi32.SetTextColor.argtypes = gdi32.SetBkMode.argtypes = gdi32.SetBkColor.argtypes = (w.HDC, w.DWORD)
+    gdi32.CreateSolidBrush.restype, gdi32.CreateSolidBrush.argtypes = w.HANDLE, (w.DWORD,)
+    gdi32.DeleteObject.argtypes = (w.HANDLE,)
+    uxtheme, dwmapi = ctypes.WinDLL("uxtheme"), ctypes.WinDLL("dwmapi")
+    uxtheme.SetWindowTheme.argtypes = (w.HWND, w.LPCWSTR, w.LPCWSTR)
+    dwmapi.DwmSetWindowAttribute.argtypes = (w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD)
     comctl32.InitCommonControlsEx(ctypes.byref(INITCOMMONCONTROLSEX(8, 0x8000 | 0x4000)))  # LINK, STANDARD
 
     (INTRO, STEP1, STEP2, STEP3, EDIT, SHOW, ERROR, NOTE, GUIDE) = range(100, 109)
@@ -200,9 +234,29 @@ def key_dialog():
 
     saved = []
     error_brush = user32.GetSysColorBrush(15)  # COLOR_BTNFACE, the dialog's background
+    # Dark mode: Windows 11's dark colours (BGR), the text box a shade lighter.
+    DARK_BG, DARK_EDIT, DARK_TEXT, DARK_ERROR = 0x202020, 0x2B2B2B, 0xF0F0F0, 0xA499FF
+    dark_brushes = (gdi32.CreateSolidBrush(DARK_BG), gdi32.CreateSolidBrush(DARK_EDIT))
+    dark = [False]
 
     def item(hwnd, ident):
         return user32.GetDlgItem(hwnd, ident)
+
+    def apply_theme(hwnd):
+        """Follow the system's light or dark mode: title bar, buttons, text box, colours."""
+        dark[0] = windows_dark()
+        match_menus_to_theme()  # also the dark scroll bar and right-click menu of the text box
+        on = ctypes.c_int(dark[0])
+        dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), 4)  # DWMWA_USE_IMMERSIVE_DARK_MODE
+        for ident in (EDIT, SHOW, IDOK, IDCANCEL):
+            theme = ("DarkMode_CFD" if ident == EDIT else "DarkMode_Explorer") if dark[0] else None
+            uxtheme.SetWindowTheme(item(hwnd, ident), theme, None)
+        user32.RedrawWindow(hwnd, None, None, 0x1 | 0x4 | 0x80 | 0x400)  # INVALIDATE, ERASE, ALLCHILDREN, FRAME
+
+    def colours(dc, text, back, brush):
+        gdi32.SetTextColor(dc, text)
+        gdi32.SetBkColor(dc, back)
+        return brush
 
     @DLGPROC
     def proc(hwnd, msg, wparam, lparam):
@@ -222,8 +276,12 @@ def key_dialog():
                 if not user32.SetForegroundWindow(hwnd):
                     user32.SetWindowPos(hwnd, w.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)  # TOPMOST, no size/move/activate
                     user32.SetTimer(hwnd, 1, 700, None)
+                apply_theme(hwnd)
                 user32.SetFocus(edit)
                 return 0  # focus set by hand
+            if msg == 0x1A and lparam and ctypes.wstring_at(lparam) == "ImmersiveColorSet":  # WM_SETTINGCHANGE
+                apply_theme(hwnd)
+                return 0
             if msg == 0x113 and wparam == 1:  # WM_TIMER
                 user32.KillTimer(hwnd, 1)
                 user32.SetWindowPos(hwnd, w.HWND(-2), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)  # NOTOPMOST
@@ -266,15 +324,21 @@ def key_dialog():
                     open_url(links[hdr.idFrom])
                     return 1
             if msg == 0x138 and lparam == item(hwnd, ERROR):  # WM_CTLCOLORSTATIC
-                gdi32.SetTextColor(wparam, 0x1C2BC4)  # red (BGR)
+                gdi32.SetTextColor(wparam, DARK_ERROR if dark[0] else 0x1C2BC4)  # red (BGR)
                 gdi32.SetBkMode(wparam, 1)  # transparent
-                return error_brush
+                return dark_brushes[0] if dark[0] else error_brush
+            if dark[0] and msg in (0x136, 0x138, 0x135):  # WM_CTLCOLORDLG, STATIC, BTN
+                return colours(wparam, DARK_TEXT, DARK_BG, dark_brushes[0])
+            if dark[0] and msg == 0x133:  # WM_CTLCOLOREDIT
+                return colours(wparam, DARK_TEXT, DARK_EDIT, dark_brushes[1])
         except Exception as e:
             log(f"API key window: {e}")
         return 0
 
     if user32.DialogBoxIndirectParamW(kernel32.GetModuleHandleW(None), template, None, proc, 0) == -1:
         log(f"could not open the API key window (error {ctypes.get_last_error()})")
+    for brush in dark_brushes:
+        gdi32.DeleteObject(brush)
     return bool(saved)
 
 
