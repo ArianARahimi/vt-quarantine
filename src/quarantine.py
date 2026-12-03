@@ -1074,7 +1074,11 @@ def firefox_saves(profile, since):
     if not db.is_file() or db.stat().st_size > HISTORY_MAX:
         return set()
     import sqlite3
-    with tempfile.TemporaryDirectory(prefix="vtq-history-") as tmp:  # only this user can read it
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    for old in DATA_DIR.glob("vtq-history-*"):  # left by a copy that was killed midway
+        shutil.rmtree(old, ignore_errors=True)
+    # Only this user can read it; on disk, since /tmp may be in memory.
+    with tempfile.TemporaryDirectory(prefix="vtq-history-", dir=DATA_DIR) as tmp:
         for suffix in ("", "-wal"):
             with contextlib.suppress(FileNotFoundError):
                 shutil.copyfile(f"{db}{suffix}", f"{tmp}/places.sqlite{suffix}")
