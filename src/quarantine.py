@@ -424,7 +424,7 @@ def documents_note():
     try:
         wait_for_free_screen("the documents note")
         if WINDOWS:
-            windows_message_box(body, summary, 0x40 | 0x10000)  # MB_ICONINFORMATION | MB_SETFOREGROUND
+            windows_message_box(body, summary)
         elif notifier.notify(summary, body, "critical", "dialog-information", [("ok", "OK")]) is None:
             return  # not seen: shown next time
         save_file(DOCUMENTS_NOTE_SHOWN, "")

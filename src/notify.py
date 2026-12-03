@@ -377,13 +377,309 @@ def make_notifier():
 notifier = None  # set in run()
 
 
-def windows_message_box(text, title, flags):
-    """Windows' own message box (all of the text, up until answered): the button pressed."""
+# --- Windows dialogs, plain Win32 through ctypes; they follow light and dark mode -------
+
+DARK_BG, DARK_EDIT, DARK_TEXT = 0x202020, 0x2B2B2B, 0xF0F0F0  # Windows 11's dark colours (BGR)
+
+
+def windows_dark():
+    """Windows: are apps set to dark mode (Settings > Personalization > Colors)?"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+            return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
+    except OSError:
+        return False
+
+
+def match_menus_to_theme():
+    """Windows 10 1903+: this process's menus dark or light like the system. uxtheme's
+    SetPreferredAppMode (ordinal 135) and FlushMenuThemes (136) are undocumented, so
+    they're only used where they exist; on failure menus stay light."""
+    import ctypes
+    if sys.getwindowsversion().build < 18362:
+        return
+    try:
+        uxtheme = ctypes.WinDLL("uxtheme")
+        set_mode, flush = uxtheme[135], uxtheme[136]
+        set_mode.restype, set_mode.argtypes = ctypes.c_int, (ctypes.c_int,)
+        set_mode(2 if windows_dark() else 3)  # ForceDark, ForceLight
+        flush()
+    except (OSError, AttributeError) as e:
+        log(f"menus can't follow dark mode: {e}")
+
+
+class Win32:
+    """The Win32 calls the dialogs use, with their prototypes, set up once."""
+    ready = False
+
+
+def win32():
+    if Win32.ready:
+        return Win32
     import ctypes
     from ctypes import wintypes as w
-    box = ctypes.WinDLL("user32").MessageBoxW
-    box.restype, box.argtypes = ctypes.c_int, (w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT)
-    return box(None, text, title, flags)
+    LRESULT = ctypes.c_ssize_t
+    Win32.ctypes, Win32.w = ctypes, w
+    Win32.DLGPROC = ctypes.WINFUNCTYPE(LRESULT, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    gdi32, uxtheme, dwmapi = ctypes.WinDLL("gdi32"), ctypes.WinDLL("uxtheme"), ctypes.WinDLL("dwmapi")
+    RECT_P = ctypes.POINTER(w.RECT)
+    for dll, name, res, args in (
+            (user32, "DialogBoxIndirectParamW", LRESULT, (w.HINSTANCE, ctypes.c_void_p, w.HWND, Win32.DLGPROC,
+                                                         w.LPARAM)),
+            (user32, "GetDlgItem", w.HWND, (w.HWND, ctypes.c_int)),
+            (user32, "SendMessageW", LRESULT, (w.HWND, w.UINT, w.WPARAM, w.LPARAM)),
+            (user32, "SetDlgItemTextW", w.BOOL, (w.HWND, ctypes.c_int, w.LPCWSTR)),
+            (user32, "GetWindowTextW", ctypes.c_int, (w.HWND, w.LPWSTR, ctypes.c_int)),
+            (user32, "IsDlgButtonChecked", w.UINT, (w.HWND, ctypes.c_int)),
+            (user32, "InvalidateRect", w.BOOL, (w.HWND, ctypes.c_void_p, w.BOOL)),
+            (user32, "RedrawWindow", w.BOOL, (w.HWND, ctypes.c_void_p, ctypes.c_void_p, w.UINT)),
+            (user32, "SetFocus", w.HWND, (w.HWND,)),
+            (user32, "SetForegroundWindow", w.BOOL, (w.HWND,)),
+            (user32, "SetWindowPos", w.BOOL, (w.HWND, w.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                              w.UINT)),
+            (user32, "SetTimer", ctypes.c_size_t, (w.HWND, ctypes.c_size_t, w.UINT, ctypes.c_void_p)),
+            (user32, "KillTimer", w.BOOL, (w.HWND, ctypes.c_size_t)),
+            (user32, "EndDialog", w.BOOL, (w.HWND, LRESULT)),
+            (user32, "GetSysColorBrush", w.HANDLE, (ctypes.c_int,)),
+            (user32, "LoadImageW", w.HANDLE, (w.HINSTANCE, w.LPCWSTR, w.UINT, ctypes.c_int, ctypes.c_int, w.UINT)),
+            (user32, "LoadIconW", w.HICON, (w.HINSTANCE, ctypes.c_void_p)),
+            (user32, "GetDC", w.HDC, (w.HWND,)),
+            (user32, "ReleaseDC", ctypes.c_int, (w.HWND, w.HDC)),
+            (user32, "GetClientRect", w.BOOL, (w.HWND, RECT_P)),
+            (user32, "GetWindowRect", w.BOOL, (w.HWND, RECT_P)),
+            (user32, "MapWindowPoints", ctypes.c_int, (w.HWND, w.HWND, RECT_P, w.UINT)),
+            (user32, "MapDialogRect", w.BOOL, (w.HWND, RECT_P)),
+            (user32, "DrawTextW", ctypes.c_int, (w.HDC, w.LPCWSTR, ctypes.c_int, RECT_P, w.UINT)),
+            (user32, "GetSystemMetrics", ctypes.c_int, (ctypes.c_int,)),
+            (user32, "MessageBeep", w.BOOL, (w.UINT,)),
+            (user32, "MessageBoxW", ctypes.c_int, (w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT)),
+            (gdi32, "SetTextColor", w.DWORD, (w.HDC, w.DWORD)),
+            (gdi32, "SetBkColor", w.DWORD, (w.HDC, w.DWORD)),
+            (gdi32, "SetBkMode", ctypes.c_int, (w.HDC, ctypes.c_int)),
+            (gdi32, "CreateSolidBrush", w.HANDLE, (w.DWORD,)),
+            (gdi32, "DeleteObject", w.BOOL, (w.HANDLE,)),
+            (gdi32, "SelectObject", w.HANDLE, (w.HDC, w.HANDLE)),
+            (uxtheme, "SetWindowTheme", ctypes.c_long, (w.HWND, w.LPCWSTR, w.LPCWSTR)),
+            (dwmapi, "DwmSetWindowAttribute", ctypes.c_long, (w.HWND, w.DWORD, ctypes.c_void_p, w.DWORD)),
+            (kernel32, "GetModuleHandleW", w.HMODULE, (w.LPCWSTR,)),
+            (kernel32, "CreateActCtxW", w.HANDLE, (ctypes.c_void_p,)),
+            (kernel32, "ActivateActCtx", w.BOOL, (w.HANDLE, ctypes.POINTER(ctypes.c_size_t))),
+            (kernel32, "DeactivateActCtx", w.BOOL, (w.DWORD, ctypes.c_size_t))):
+        fn = getattr(dll, name)
+        fn.restype, fn.argtypes = res, args
+    Win32.user32, Win32.kernel32, Win32.gdi32, Win32.uxtheme, Win32.dwmapi = user32, kernel32, gdi32, uxtheme, dwmapi
+    Win32.set_thread_dpi = getattr(user32, "SetThreadDpiAwarenessContext", None)  # Windows 10 1607+
+    if Win32.set_thread_dpi:
+        Win32.set_thread_dpi.restype, Win32.set_thread_dpi.argtypes = ctypes.c_void_p, (ctypes.c_void_p,)
+    Win32.actctx = common_controls_context(Win32)
+    Win32.ready = True
+    return Win32
+
+
+def common_controls_context(api):
+    """Today's look (and the link control) need Common Controls 6, which Python's own
+    manifest doesn't ask for: an activation context that does, or None."""
+    ctypes, w = api.ctypes, api.w
+
+    class ACTCTXW(ctypes.Structure):
+        _fields_ = [("cbSize", w.ULONG), ("dwFlags", w.DWORD), ("lpSource", w.LPCWSTR),
+                    ("wProcessorArchitecture", w.USHORT), ("wLangId", w.WORD),
+                    ("lpAssemblyDirectory", w.LPCWSTR), ("lpResourceName", w.LPCWSTR),
+                    ("lpApplicationName", w.LPCWSTR), ("hModule", w.HMODULE)]
+
+    class INITCOMMONCONTROLSEX(ctypes.Structure):
+        _fields_ = [("dwSize", w.DWORD), ("dwICC", w.DWORD)]
+
+    manifest = Path(tempfile.gettempdir()) / f"vt-quarantine-{os.getpid()}.manifest"
+    manifest.write_text(
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency>'
+        '<dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" '
+        'version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>'
+        '</dependentAssembly></dependency></assembly>')
+    try:
+        handle = api.kernel32.CreateActCtxW(ctypes.byref(ACTCTXW(ctypes.sizeof(ACTCTXW), 0, str(manifest))))
+    finally:
+        manifest.unlink(missing_ok=True)
+    if not handle or handle == w.HANDLE(-1).value:
+        log(f"no Common Controls 6 (error {ctypes.get_last_error()})")
+        return None
+    cookie = ctypes.c_size_t()
+    api.kernel32.ActivateActCtx(handle, ctypes.byref(cookie))
+    try:  # loaded while it's active, so it's version 6
+        ctypes.WinDLL("comctl32").InitCommonControlsEx(ctypes.byref(INITCOMMONCONTROLSEX(8, 0x8000 | 0x4000)))
+    finally:
+        api.kernel32.DeactivateActCtx(0, cookie.value)  # LINK, STANDARD classes above
+    return handle
+
+
+def run_dialog(title, items, size, themed=(), text_colours=None, on_init=None, on_message=None):
+    """A modal dialog: items are (class, text, id, x, y, width, height, style, extended
+    style) in dialog units. It has the app's icon, comes to the front, and follows light
+    and dark mode (also when that changes while it's open). themed: (id, "edit" or "")
+    for the controls Windows draws dark itself. text_colours: {id: (light, dark)} for
+    static text. on_init(hwnd) once it's made (it sets the focus); on_message(hwnd, msg,
+    wparam, lparam) returns a result for what it handles, or None. Returns what was
+    given to EndDialog (-1: it couldn't open)."""
+    api = win32()
+    ctypes, w, user32, gdi32 = api.ctypes, api.w, api.user32, api.gdi32
+    text_colours = text_colours or {}
+
+    def wstr(text):
+        return text.encode("utf-16-le") + b"\0\0"
+
+    # DLGTEMPLATEEX: POPUP | CAPTION | SYSMENU | MODALFRAME | CENTER | SETFONT; shown in the taskbar
+    data = struct.pack("<HHIIIHhhhh", 1, 0xFFFF, 0, 0x40000, 0x80C80000 | 0x80 | 0x800 | 0x40, len(items), 0, 0,
+                       *size)
+    data += b"\0\0\0\0" + wstr(title) + struct.pack("<HHBB", 9, 400, 0, 1) + wstr("Segoe UI")
+    for cls, text, ident, x, y, cx, cy, style, exstyle in items:
+        data += b"\0" * (-len(data) % 4)
+        data += struct.pack("<IIIhhhhI", 0, exstyle, 0x50000000 | style, x, y, cx, cy, ident)  # CHILD | VISIBLE
+        data += (struct.pack("<HH", 0xFFFF, cls) if isinstance(cls, int) else wstr(cls)) + wstr(text) + b"\0\0"
+    template = ctypes.create_string_buffer(data)
+    dark = [False]
+    brushes = (gdi32.CreateSolidBrush(DARK_BG), gdi32.CreateSolidBrush(DARK_EDIT))
+
+    def apply_theme(hwnd):
+        dark[0] = windows_dark()
+        match_menus_to_theme()  # also a text box's scroll bar and right-click menu
+        on = ctypes.c_int(dark[0])
+        api.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(on), 4)  # DWMWA_USE_IMMERSIVE_DARK_MODE
+        for ident, kind in themed:
+            theme = ("DarkMode_CFD" if kind == "edit" else "DarkMode_Explorer") if dark[0] else None
+            api.uxtheme.SetWindowTheme(user32.GetDlgItem(hwnd, ident), theme, None)
+        user32.RedrawWindow(hwnd, None, None, 0x1 | 0x4 | 0x80 | 0x400)  # INVALIDATE, ERASE, ALLCHILDREN, FRAME
+
+    def colours(dc, text, back, brush):
+        gdi32.SetTextColor(dc, text)
+        gdi32.SetBkColor(dc, back)
+        return brush
+
+    @api.DLGPROC
+    def proc(hwnd, msg, wparam, lparam):
+        try:
+            if msg == 0x110:  # WM_INITDIALOG
+                icon = Path(__file__).resolve().with_name("vt-quarantine.ico")
+                for px, kind in ((16, 0), (32, 1)):  # WM_SETICON small, big
+                    hicon = user32.LoadImageW(None, str(icon), 1, px, px, 0x10) if icon.exists() else None
+                    if hicon:
+                        user32.SendMessageW(hwnd, 0x80, kind, hicon)
+                apply_theme(hwnd)
+                # Opened by a program in the background, Windows won't bring it to the front:
+                # on top of everything for a moment, then an ordinary window again.
+                if not user32.SetForegroundWindow(hwnd):
+                    user32.SetWindowPos(hwnd, w.HWND(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)  # TOPMOST, no size/move/activate
+                    user32.SetTimer(hwnd, 1, 700, None)
+                if on_init:
+                    on_init(hwnd)
+                return 0  # focus set by on_init
+            if msg == 0x113 and wparam == 1:  # WM_TIMER
+                user32.KillTimer(hwnd, 1)
+                user32.SetWindowPos(hwnd, w.HWND(-2), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)  # NOTOPMOST
+                return 1
+            if msg == 0x1A and lparam and ctypes.wstring_at(lparam) == "ImmersiveColorSet":  # WM_SETTINGCHANGE
+                apply_theme(hwnd)
+                return 0
+            if on_message and (result := on_message(hwnd, msg, wparam, lparam)) is not None:
+                return result
+            if msg == 0x138:  # WM_CTLCOLORSTATIC
+                for ident, (light, dark_colour) in text_colours.items():
+                    if lparam == user32.GetDlgItem(hwnd, ident):
+                        gdi32.SetTextColor(wparam, dark_colour if dark[0] else light)
+                        gdi32.SetBkMode(wparam, 1)  # transparent
+                        return brushes[0] if dark[0] else user32.GetSysColorBrush(15)  # COLOR_BTNFACE
+            if dark[0] and msg in (0x136, 0x138, 0x135):  # WM_CTLCOLORDLG, STATIC, BTN
+                return colours(wparam, DARK_TEXT, DARK_BG, brushes[0])
+            if dark[0] and msg == 0x133:  # WM_CTLCOLOREDIT
+                return colours(wparam, DARK_TEXT, DARK_EDIT, brushes[1])
+        except Exception as e:
+            log(f"{title}: {e}")
+        return 0
+
+    cookie = ctypes.c_size_t()
+    active = bool(api.actctx) and api.kernel32.ActivateActCtx(api.actctx, ctypes.byref(cookie))
+    old_dpi = api.set_thread_dpi(-4) if api.set_thread_dpi else None  # sharp on high-DPI screens
+    try:
+        result = user32.DialogBoxIndirectParamW(api.kernel32.GetModuleHandleW(None), template, None, proc, 0)
+        if result == -1:
+            log(f"could not open the {title} window (error {ctypes.get_last_error()})")
+        return result
+    finally:
+        if old_dpi:
+            api.set_thread_dpi(old_dpi)
+        if active:
+            api.kernel32.DeactivateActCtx(0, cookie.value)
+        for brush in brushes:
+            gdi32.DeleteObject(brush)
+
+
+def windows_message_box(text, title, ask=False):
+    """A message box that follows dark mode: all of the text, up until answered. ask: a
+    warning with Yes and No, where No is the default (Enter, Esc and the close button
+    mean No); otherwise information with OK. True for Yes or OK."""
+    ICON, TEXT = 100, 101
+    IDOK, IDCANCEL, IDYES, IDNO = 1, 2, 6, 7
+    buttons = [(IDYES, "Yes"), (IDNO, "No")] if ask else [(IDOK, "OK")]
+    default = IDNO if ask else IDOK
+    width, height = 262, 80  # dialog units: the height is fitted to the text when it opens
+    items = [(0x82, "", ICON, 10, 10, 21, 20, 0x3, 0),  # SS_ICON
+             (0x82, text, TEXT, 40, 10, width - 50, 20, 0x80, 0)]  # SS_NOPREFIX
+    left = width - 10 - 54 * len(buttons) + 4
+    for i, (ident, label) in enumerate(buttons):
+        items.append((0x80, label, ident, left + 54 * i, height - 24, 50, 14, 0x10000 | (1 if ident == default else 0), 0))
+    api = win32()
+    ctypes, w, user32 = api.ctypes, api.w, api.user32
+
+    def fit(hwnd):
+        """Make room for all of the text and move the buttons and the window to match."""
+        label = user32.GetDlgItem(hwnd, TEXT)
+        area = w.RECT()
+        user32.GetClientRect(label, ctypes.byref(area))
+        dc = user32.GetDC(label)
+        old = api.gdi32.SelectObject(dc, user32.SendMessageW(label, 0x31, 0, 0))  # WM_GETFONT
+        box = w.RECT(0, 0, area.right, 0)
+        user32.DrawTextW(dc, text, -1, ctypes.byref(box), 0x400 | 0x10 | 0x800 | 0x2000)  # CALCRECT, WORDBREAK, NOPREFIX, EDITCONTROL
+        api.gdi32.SelectObject(dc, old)
+        user32.ReleaseDC(label, dc)
+        user32.SetWindowPos(label, None, 0, 0, area.right, box.bottom, 0x2 | 0x4)  # NOMOVE, NOZORDER
+        margin = w.RECT(0, 0, 10, 10)
+        user32.MapDialogRect(hwnd, ctypes.byref(margin))
+        top = margin.bottom + max(box.bottom, user32.GetSystemMetrics(12)) + margin.bottom * 3 // 2  # SM_CYICON
+        for ident, _ in buttons:
+            button, place = user32.GetDlgItem(hwnd, ident), w.RECT()
+            user32.GetWindowRect(button, ctypes.byref(place))
+            user32.MapWindowPoints(None, hwnd, ctypes.byref(place), 2)
+            user32.SetWindowPos(button, None, place.left, top, 0, 0, 0x1 | 0x4)  # NOSIZE, NOZORDER
+            bottom = top + place.bottom - place.top + margin.bottom
+        outer, inner = w.RECT(), w.RECT()
+        user32.GetWindowRect(hwnd, ctypes.byref(outer))
+        user32.GetClientRect(hwnd, ctypes.byref(inner))
+        tall = outer.bottom - outer.top - inner.bottom + bottom
+        user32.SetWindowPos(hwnd, None, outer.left, outer.top - (tall - outer.bottom + outer.top) // 2,
+                            outer.right - outer.left, tall, 0x4)
+
+    def on_init(hwnd):
+        icon = user32.LoadIconW(None, ctypes.c_void_p(32515 if ask else 32516))  # IDI_WARNING, IDI_INFORMATION
+        user32.SendMessageW(user32.GetDlgItem(hwnd, ICON), 0x170, icon, 0)  # STM_SETICON
+        fit(hwnd)
+        user32.MessageBeep(0x30 if ask else 0x40)  # the sound of a warning or information box
+        user32.SetFocus(user32.GetDlgItem(hwnd, default))
+
+    def on_message(hwnd, msg, wparam, lparam):
+        if msg == 0x111 and (ident := wparam & 0xFFFF) in (IDOK, IDCANCEL, IDYES, IDNO):  # WM_COMMAND
+            user32.EndDialog(hwnd, default if ident == IDCANCEL else ident)
+            return 1
+        return None
+
+    themed = [(ident, "") for ident, _ in buttons]
+    result = run_dialog(title, items, (width, height), themed, on_init=on_init, on_message=on_message)
+    if result == -1:  # Windows' own box, light but working
+        result = user32.MessageBoxW(None, text, title, (0x4 | 0x30 | 0x100 if ask else 0x40) | 0x10000)
+    return result in (IDYES, IDOK)
 
 
 def windows_clipboard(text):

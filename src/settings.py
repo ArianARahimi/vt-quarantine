@@ -291,7 +291,6 @@ class Tray(TrayBase):
                 (u, "GetCursorPos", w.BOOL, (ctypes.POINTER(w.POINT),)),
                 (u, "SetForegroundWindow", w.BOOL, (w.HWND,)),
                 (u, "PostMessageW", w.BOOL, (w.HWND, w.UINT, w.WPARAM, w.LPARAM)),
-                (u, "MessageBoxW", ctypes.c_int, (w.HWND, w.LPCWSTR, w.LPCWSTR, w.UINT)),
                 (s, "Shell_NotifyIconW", w.BOOL, (w.DWORD, ctypes.POINTER(NOTIFYICONDATAW))),
                 (s, "Shell_NotifyIconGetRect", ctypes.c_long, (ctypes.POINTER(NOTIFYICONIDENTIFIER),
                                                                ctypes.POINTER(w.RECT))),
@@ -387,13 +386,11 @@ class Tray(TrayBase):
         return menu
 
     def confirm_documents(self):
-        # MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND; IDYES = 6
-        return windows_message_box(DOCUMENTS_WARNING, "Upload unknown documents?", 0x4 | 0x30 | 0x100 | 0x10000) == 6
+        return windows_message_box(DOCUMENTS_WARNING, "Upload unknown documents?", ask=True)
 
     def confirm_quit(self):
         busy = " It finishes checking the current download first." if self.busy() else ""
-        # MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND; IDYES = 6
-        return self.u.MessageBoxW(None, QUIT_TEXT + busy, f"Quit {APP}?", 0x4 | 0x30 | 0x100 | 0x10000) == 6
+        return windows_message_box(QUIT_TEXT + busy, f"Quit {APP}?", ask=True)
 
 
 def show_tray_menu(wait):
