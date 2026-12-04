@@ -1,6 +1,119 @@
 # vt-quarantine guide
 
-The details behind the [README](../README.md): how browsers are set up, what happens to each download, updates, privacy, and every command and file.
+The details behind the [README](../README.md): what happens to each download, how browsers are set up, updates, privacy, and every command and file.
+
+## How it works
+
+Your browser saves each download into the quarantine folder. Once the download
+has finished, vt-quarantine **locks** it, so nothing can open it by accident (a
+click in the browser's download list, a double-click, a thumbnail), and looks
+up its SHA-256 hash on VirusTotal:
+
+| Result | What happens |
+|---|---|
+| ✅ Clean (0 detections) | Moved to Downloads, with a short note and an **Open folder** button |
+| ⚠️ Flagged by any engine | Held. The notification lists the engines (see [Flagged files](#flagged-files)) |
+| 🔒 Password-protected archive | Held, because engines can't see inside, so "0 detections" means nothing |
+| ❔ Unknown program, script or installer | Uploaded to VirusTotal for a scan, then handled as above |
+| ❔ Unknown document, archive, disk image, … | Asks first: **Upload**, **Delete** or **Mark as safe** (see [Privacy](#privacy-and-security)) |
+
+A clean verdict more than 30 days old is checked again first: VirusTotal doesn't
+rescan files by itself, and engines may have learned about the file since. If
+that rescan fails or takes over 5 minutes, the old verdict counts.
+
+While VirusTotal scans a file, which can take a few minutes, a "Scanning on
+VirusTotal" notification stays up. A file that changes after it was checked is
+checked again, and a file whose check fails (no connection, API limit used up)
+is never moved to Downloads.
+
+### Flagged files
+
+A flagged file can't leave quarantine until you've looked at its report:
+
+1. At first there are only **Show report** and **Delete**.
+2. After **Show report**, a third button appears: **Mark as safe**. The other
+   two stay where they were, so a quick click never lands on the wrong one.
+3. If 10 or more engines call it malicious, **Mark as safe** asks once more:
+   **Back**, **Delete** or **Move anyway**, again in the same places.
+
+A flagged file you let through isn't remembered. If you download it again, you
+get the warning again.
+
+### Mark as safe
+
+For files VirusTotal has no verdict on (unknown files you chose not to upload,
+files no engine could scan, password-protected archives), **Mark as safe** is
+remembered by the file's SHA-256 hash, so that exact file skips the question
+next time. It's still looked up on VirusTotal each time, and if it has been
+flagged since, you get the warning. `vt-quarantine --forget-safe` clears the
+list.
+
+If you close a notification without choosing, the file stays locked in
+quarantine until the program restarts (at your next sign-in) and asks again. To
+take a file out, use the notification: one moved out by hand stays locked.
+
+### Where is my hidden folder?
+
+The quarantine folder is hidden. On Windows and Linux, click the tray icon →
+**Open quarantine folder** to open it. To keep it visible in your file manager:
+
+- **Windows:** in File Explorer, **View** → **Show** → **Hidden items** (Windows 10: **View** → tick **Hidden items**).
+- **macOS:** in Finder, press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>.</kbd> (again to hide).
+- **Linux:** in your file manager, press <kbd>Ctrl</kbd><kbd>H</kbd> (again to hide).
+
+### Downloads saved somewhere else
+
+A Save As box, or a download folder changed in the browser, can put a download
+straight into another folder. vt-quarantine watches **Downloads, Desktop,
+Documents, Music, Pictures and Videos** (their top level). A download that lands
+there is **taken into quarantine at once**, locked and checked like any other,
+and goes **back to the folder you saved it to** once it's clean or you mark it
+safe. Flagged ones get the usual questions.
+
+Only downloads count, never your own files: what Windows or macOS marks as
+downloaded by a browser, or, on Linux, a file a browser has just finished saving
+(its `.part` or `.crdownload` file renamed to the final name). Files that were
+there before vt-quarantine started, hidden files, shortcuts and Windows cloud
+files not yet on the computer are left alone.
+
+On macOS, Desktop and Documents are only watched if you allow it in the
+settings (macOS asks for permission to read them); Downloads, Music, Pictures
+and Movies always are.
+
+Other folders are watched too once you save into them: the folder a browser
+last saved to with Save As (or a download folder you chose to keep) is learned
+and watched from then on, and you can add folders in the settings. At most 20
+such folders; never your home folder itself, the quarantine or system folders.
+On Windows and macOS the download that taught it a new folder is taken in too;
+on Linux only the next one.
+
+### Settings
+
+On Windows and Linux, click the tray icon (on Windows you can also open VirusTotal Quarantine from the Start menu). On macOS, open the app again and pick **Settings…**. On Linux without a tray, open the app again too.
+
+- **Upload unknown documents** (Windows and Linux): off by default. When on, PDF, Word, Excel, PowerPoint and similar files VirusTotal has never seen are uploaded without asking. Paid VirusTotal subscribers can search and download anything uploaded, so leave it off if you download documents with personal details.
+- **Run on startup:** on by default. On Windows it's the same switch as in Task Manager; on Linux it turns the login service on or off (the running copy keeps running). A ✓ shows when it's on. While it's off, downloads wait in quarantine until you open it.
+- **Other downloads** (saved outside the quarantine folder): **Move into quarantine** checks them and puts them back where you saved them. **Check only** leaves them where they are and only notifies if the file is flagged. **Off** ignores all.
+- **Watched folders:** **Add a folder…** watches a custom folder. **Forget extra folders** clears all custom folders, and any it picked up from Save As.
+- **Quit:** your browsers save to their usual download folders again (open ones once they restart), and downloads aren't checked until you start it again. Anything still in quarantine is unlocked, except flagged files you haven't answered: they stay locked, the note names them, and you're asked about them again at the next start. Starting it again points the browsers back at quarantine.
+
+`vt-quarantine --settings` opens the same window, and `vt-quarantine
+--watch-folders move|check|off` sets it from a terminal. `vt-quarantine
+--upload-documents on|off` sets Upload unknown documents on any system.
+
+### Startup
+
+It starts when you log in. If it doesn't have your API key yet, it asks for it every time it starts. On Windows, opening it from the Start menu starts it back up if it isn't running.
+
+### Games and other fullscreen apps
+
+While a game, a video or a presentation fills the screen, vt-quarantine keeps
+everything that isn't about a download to itself: update offers, update notes
+and the first-run browser setup wait, and appear the moment the fullscreen app
+is gone. Updates aren't installed in the middle of a game either.
+
+Notifications about downloads still show straight away: if you're downloading
+something, you're not absorbed in a game.
 
 ## Browser setup
 
@@ -53,119 +166,6 @@ on Linux to show them.
 </details>
 
 To check that notifications work, run `vt-quarantine --test-notification`.
-
-## How it works
-
-Your browser saves each download into the quarantine folder. Once the download
-has finished, vt-quarantine **locks** it, so nothing can open it by accident (a
-click in the browser's download list, a double-click, a thumbnail), and looks
-up its SHA-256 hash on VirusTotal:
-
-| Result | What happens |
-|---|---|
-| ✅ Clean (0 detections) | Moved to Downloads, with a short note and an **Open folder** button |
-| ⚠️ Flagged by any engine | Held. The notification lists the engines (see [Flagged files](#flagged-files)) |
-| 🔒 Password-protected archive | Held, because engines can't see inside, so "0 detections" means nothing |
-| ❔ Unknown program, script or installer | Uploaded to VirusTotal for a scan, then handled as above |
-| ❔ Unknown document, archive, disk image, … | Asks first: **Upload**, **Delete** or **Mark as safe** (see [Privacy](#privacy-and-security)) |
-
-A clean verdict more than 30 days old is checked again first: VirusTotal doesn't
-rescan files by itself, and engines may have learned about the file since. If
-that rescan fails or takes over 5 minutes, the old verdict counts.
-
-While VirusTotal scans a file, which can take a few minutes, a "Scanning on
-VirusTotal" notification stays up. A file that changes after it was checked is
-checked again, and a file whose check fails (no connection, API limit used up)
-is never moved to Downloads.
-
-### Where is my hidden folder?
-
-The quarantine folder is hidden. On Windows and Linux, click the tray icon →
-**Open quarantine folder** to open it. To keep it visible in your file manager:
-
-- **Windows:** in File Explorer, **View** → **Show** → **Hidden items** (Windows 10: **View** → tick **Hidden items**).
-- **macOS:** in Finder, press <kbd>⌘</kbd><kbd>⇧</kbd><kbd>.</kbd> (again to hide).
-- **Linux:** in your file manager, press <kbd>Ctrl</kbd><kbd>H</kbd> (again to hide).
-
-### Flagged files
-
-A flagged file can't leave quarantine until you've looked at its report:
-
-1. At first there are only **Show report** and **Delete**.
-2. After **Show report**, a third button appears: **Mark as safe**. The other
-   two stay where they were, so a quick click never lands on the wrong one.
-3. If 10 or more engines call it malicious, **Mark as safe** asks once more:
-   **Back**, **Delete** or **Move anyway**, again in the same places.
-
-A flagged file you let through isn't remembered. If you download it again, you
-get the warning again.
-
-### Mark as safe
-
-For files VirusTotal has no verdict on (unknown files you chose not to upload,
-files no engine could scan, password-protected archives), **Mark as safe** is
-remembered by the file's SHA-256 hash, so that exact file skips the question
-next time. It's still looked up on VirusTotal each time, and if it has been
-flagged since, you get the warning. `vt-quarantine --forget-safe` clears the
-list.
-
-If you close a notification without choosing, the file stays locked in
-quarantine until the program restarts (at your next sign-in) and asks again. To
-take a file out, use the notification: one moved out by hand stays locked.
-
-### Downloads saved somewhere else
-
-A Save As box, or a download folder changed in the browser, can put a download
-straight into another folder. vt-quarantine watches **Downloads, Desktop,
-Documents, Music, Pictures and Videos** (their top level). A download that lands
-there is **taken into quarantine at once**, locked and checked like any other,
-and goes **back to the folder you saved it to** once it's clean or you mark it
-safe. Flagged ones get the usual questions.
-
-Only downloads count, never your own files: what Windows or macOS marks as
-downloaded by a browser, or, on Linux, a file a browser has just finished saving
-(its `.part` or `.crdownload` file renamed to the final name). Files that were
-there before vt-quarantine started, hidden files, shortcuts and Windows cloud
-files not yet on the computer are left alone.
-
-On macOS, Desktop and Documents are only watched if you allow it in the
-settings (macOS asks for permission to read them); Downloads, Music, Pictures
-and Movies always are.
-
-Other folders are watched too once you save into them: the folder a browser
-last saved to with Save As (or a download folder you chose to keep) is learned
-and watched from then on, and you can add folders in the settings. At most 20
-such folders; never your home folder itself, the quarantine or system folders.
-On Windows and macOS the download that taught it a new folder is taken in too;
-on Linux only the next one.
-
-### Settings
-
-On Windows and Linux, click the tray icon (on Windows you can also open VirusTotal Quarantine from the Start menu). On macOS, open the app again and pick **Settings…**. On Linux without a tray, open the app again too.
-
-- **Other downloads** (saved outside the quarantine folder): **Move into quarantine** checks them and puts them back where you saved them. **Check only** leaves them where they are and only notifies if the file is flagged. **Off** ignores all.
-- **Watched folders:** **Add a folder…** watches a custom folder. **Forget extra folders** clears all custom folders, and any it picked up from Save As.
-- **Upload unknown documents** (Windows and Linux): off by default. When on, PDF, Word, Excel, PowerPoint and similar files VirusTotal has never seen are uploaded without asking. Paid VirusTotal subscribers can search and download anything uploaded, so leave it off if you download documents with personal details.
-- **Run on startup:** on by default. On Windows it's the same switch as in Task Manager; on Linux it turns the login service on or off (the running copy keeps running). A ✓ shows when it's on. While it's off, downloads wait in quarantine until you open it.
-- **Quit:** your browsers save to their usual download folders again (open ones once they restart), and downloads aren't checked until you start it again. Anything still in quarantine is unlocked, except flagged files you haven't answered: they stay locked, the note names them, and you're asked about them again at the next start. Starting it again points the browsers back at quarantine.
-
-`vt-quarantine --settings` opens the same window, and `vt-quarantine
---watch-folders move|check|off` sets it from a terminal. `vt-quarantine
---upload-documents on|off` sets Upload unknown documents on any system.
-
-### Startup
-
-It starts when you log in. If it doesn't have your API key yet, it asks for it every time it starts. On Windows, opening it from the Start menu starts it back up if it isn't running.
-
-### Games and other fullscreen apps
-
-While a game, a video or a presentation fills the screen, vt-quarantine keeps
-everything that isn't about a download to itself: update offers, update notes
-and the first-run browser setup wait, and appear the moment the fullscreen app
-is gone. Updates aren't installed in the middle of a game either.
-
-Notifications about downloads still show straight away: if you're downloading
-something, you're not absorbed in a game.
 
 ## Updates
 
@@ -303,15 +303,15 @@ folder.
   installed. A box offers **Repair** (puts back any program files that went missing, and
   keeps your API key and settings) and **Uninstall**. Uninstalling from Settings → Apps
   does the same as the box.
-- **Windows:** installed with version 2.1.2 or older, the Python its setup
-  installed stays (listed separately in Apps; remove it there if nothing else uses it).
-- **Firefox-based browsers open while uninstalling:** a few lines in their
-  `user.js` put the settings back once they restart; they say they're safe to
-  delete afterwards.
-- **Browsers you set up by hand** need their download folder set back by hand.
 - **macOS:** dragging the app to the Trash removes vt-quarantine a few minutes
   later (it checks once a minute, and twice before acting, in case the app was
   only moved). Uninstall VirusTotal Quarantine does it at once.
+- **Browsers you set up by hand** need their download folder set back by hand.
+- **Firefox-based browsers open while uninstalling:** a few lines in their
+  `user.js` put the settings back once they restart; they say they're safe to
+  delete afterwards.
+- **Windows:** installed with version 2.1.2 or older, the Python its setup
+  installed stays (listed separately in Apps; remove it there if nothing else uses it).
 
 ## Contributing
 
