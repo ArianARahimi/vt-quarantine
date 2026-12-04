@@ -3641,6 +3641,8 @@ def undo_firefox_profile(folder, before):
     user_js = folder / "user.js"
     try:
         text = user_js.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        text = ""  # prefs.js may still say quarantine
     except (OSError, UnicodeDecodeError):
         return
     text = re.sub(rf"^{re.escape(USER_JS_BEGIN)}\n.*?^{re.escape(USER_JS_END)}\n?", "", text, flags=re.M | re.S)
@@ -3663,7 +3665,7 @@ def undo_firefox_profile(folder, before):
             if text.strip():
                 user_js.write_text(text, encoding="utf-8")
             else:
-                user_js.unlink()  # it only ever held the setup
+                user_js.unlink(missing_ok=True)  # it only ever held the setup
             return
     # Open: it would write its current settings back over prefs.js when it quits, so
     # set the earlier ones (or the defaults) through user.js once more.
@@ -4173,8 +4175,10 @@ def drift_pass(record):
         except (OSError, ValueError, subprocess.CalledProcessError) as e:
             log(f"could not read {browser}'s download folder: {e}")
             continue
-        if folder is None:
+        if folder is None:  # (back) in quarantine: a later change is asked about again
             entry["confirmed"] = True
+            entry.pop("kept", None)
+            entry.pop("drift_answered", None)
             continue
         if not entry.get("confirmed") or entry.get("drift_answered") == folder:
             continue
@@ -4249,10 +4253,11 @@ def pause_browsers():
     except (OSError, ValueError):
         return [], []
     restart, stuck = [], []
-    for entry, browser, _where, is_open in drift_checks(record):
-        if entry.get("kept") or entry.get("paused"):
-            continue
+    for entry, browser, where, is_open in drift_checks(record):
         try:
+            # Kept: the user's own folder stays. Back in quarantine since, it's put back too.
+            if entry.get("paused") or (entry.get("kept") and where() is not None):
+                continue
             if "profile" in entry:
                 undo_firefox_profile(Path(entry["profile"]), entry.get("before", {}))
                 if is_open():
@@ -4280,6 +4285,8 @@ def resume_browser(entry, browser, is_open):
         strip_restore_lines(folder)
         setup_firefox_profile(folder)
         restart = is_open()
+        if restart:  # still saving where the quit put it: not a change by the user
+            entry.pop("confirmed", None)
     elif is_open():
         return False
     elif "prefs" in entry:
@@ -4401,7 +4408,7 @@ def undo_browser_setup():
     for entry in record.get("firefox", []):
         folder = Path(entry["profile"])
         if folder.is_dir():
-            if entry.get("kept"):
+            if entry.get("kept") and firefox_folder(folder) is not None:
                 remove_user_js_block(folder)  # its download folder is the user's own choice now
             else:
                 undo_firefox_profile(folder, entry.get("before", {}))

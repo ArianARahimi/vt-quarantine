@@ -78,6 +78,12 @@ VirusTotal" notification stays up. A file that changes after it was checked is
 checked again, and a file whose check fails (no connection, API limit used up)
 is never moved to Downloads.
 
+### Finding the quarantine folder
+
+The quarantine folder is hidden. On Windows and Linux, click the tray icon →
+**Open quarantine folder** to open it. To see it in File Explorer on Windows, click **View** →
+**Show** → **Hidden items** (Windows 10: **View** → tick **Hidden items**).
+
 ### Flagged files
 
 A flagged file can't leave quarantine until you've looked at its report:
