@@ -112,7 +112,7 @@ More: [flagged files, Mark as safe, updates, privacy, commands](docs/GUIDE.md).
 
 - **macOS:** drag **VirusTotal Quarantine** to the Trash, or open **Uninstall
   VirusTotal Quarantine** and click **Remove**.
-- **Windows:** Settings → Apps → **VirusTotal Quarantine** → Uninstall.
+- **Windows:** Settings → Apps → **VirusTotal Quarantine** → Uninstall, or open the installer (`.msi`) again and click **Uninstall**.
 - **Linux:** `vt-quarantine --uninstall`, then remove the package
   (`sudo apt remove vt-quarantine`, `sudo dnf remove vt-quarantine` or `sudo pacman -R vt-quarantine`).
 

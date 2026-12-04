@@ -299,6 +299,10 @@ folder.
 
 ## Uninstall details
 
+- **Windows, repair or uninstall:** open the installer (`.msi`) again while the app is
+  installed. A box offers **Repair** (puts back any program files that went missing, and
+  keeps your API key and settings) and **Uninstall**. Uninstalling from Settings → Apps
+  does the same as the box.
 - **Windows:** installed with version 2.1.2 or older, the Python its setup
   installed stays (listed separately in Apps; remove it there if nothing else uses it).
 - **Firefox-based browsers open while uninstalling:** a few lines in their
