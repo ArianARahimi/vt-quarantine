@@ -2,6 +2,7 @@
 """Check that every file of a release holds only what the tagged source and its pins make.
 
     tools/check_release.py TREE ASSET...
+    tools/check_release.py --fetch TREE      (pinned downloads only, before an offline check)
 
 TREE is the source at the release tag (git archive). Linux packages must hold exactly the
 files linux/build.sh installs, each equal to the tag's copy, and no install scripts. The
@@ -337,11 +338,17 @@ WIXL_PROPERTIES = {"UpgradeCode", "Manufacturer", "ProductLanguage", "ProductCod
                    "SecureCustomProperties"}
 
 
-def msi_expected(tree, work):
-    """What the tag's windows/build.py puts in the MSI: (wxs root, {file id: (name, bytes)})."""
+def windows_build(tree):
+    """The tag's windows/build.py, keeping its pinned downloads in the cache."""
     build = load_module(tree / "windows" / "build.py", "vtq_windows_build")
     build.BUILD = CACHE / "windows"
     build.BUILD.mkdir(parents=True, exist_ok=True)
+    return build
+
+
+def msi_expected(tree, work):
+    """What the tag's windows/build.py puts in the MSI: (wxs root, {file id: (name, bytes)})."""
+    build = windows_build(tree)
     icon = work / "vt-quarantine.ico"
     build.make_icon(icon)
     python, wheels = build.python_files(), build.wheel_files()
@@ -441,7 +448,19 @@ KINDS = ((".py", check_py), (".deb", check_deb), (".rpm", check_rpm), (".pkg.tar
          (".zip", check_zip), (".msi", check_msi))
 
 
+def fetch(tree):
+    """Download every pinned file the checks need, and rebuild the macOS app, without any
+    release file: sign-release.sh does this with network, then checks offline."""
+    rebuilt_zip(tree)
+    build = windows_build(tree)
+    build.python_files()
+    build.wheel_files()
+
+
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--fetch":
+        fetch(Path(sys.argv[2]).resolve())
+        return 0
     if len(sys.argv) < 3:
         sys.exit(__doc__)
     tree = Path(sys.argv[1]).resolve()

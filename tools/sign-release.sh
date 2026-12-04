@@ -2,7 +2,7 @@
 # Signs a draft release made by the "Installers and packages" workflow, so that
 # installed copies accept it as an update, then offers to publish it.
 #   tools/sign-release.sh v2.1.0
-# Needs gh (logged in), openssl, python3, bsdtar, 7z, the tag fetched locally and the key
+# Needs gh (logged in), openssl, python3, bsdtar, 7z, bwrap, the tag fetched locally and the key
 # from make-release-key.sh. Nothing downloaded is ever run: the checks use the source at
 # the local tag, and every file must hold only what that source and its pins make.
 set -eu
@@ -10,12 +10,33 @@ tag=${1:?usage: tools/sign-release.sh vX.Y.Z}
 repo=ArianARahimi/vt-quarantine
 key=${VTQ_RELEASE_KEY:-$HOME/.config/vt-quarantine-release/release-key.pem}
 root=$(cd "$(dirname "$0")/.." && pwd)
-for tool in bsdtar 7z; do
+for tool in bsdtar 7z bwrap; do
     command -v "$tool" >/dev/null || { echo "$tool is needed to look inside the packages."; exit 1; }
 done
+cache=${VTQ_BUILD_CACHE:-$HOME/.cache/vt-quarantine-release}
+mkdir -p "$cache"
+
+# The package checks parse files nobody has vetted yet, so they run in a bubblewrap jail:
+# no home folder, key folder, removable drives, desktop session or password store, a clean
+# environment, and only the folders given after the options. First argument: net or nonet.
+jail() {
+    net=--unshare-net
+    [ "$1" = net ] && net=--share-net
+    shift
+    [ -d "$(dirname "$key")" ] && set -- --tmpfs "$(dirname "$key")" "$@"
+    set -- --tmpfs "$HOME" "$@"
+    for d in /run/media /media /mnt; do
+        [ -d "$d" ] && set -- --tmpfs "$d" "$@"
+    done
+    bwrap --die-with-parent --unshare-all "$net" --new-session --clearenv \
+        --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs "/run/user/$(id -u)" \
+        --setenv PATH /usr/bin:/bin --setenv HOME "$HOME" --setenv LANG C.UTF-8 \
+        --setenv VTQ_BUILD_CACHE "$cache" --setenv PYTHONDONTWRITEBYTECODE 1 "$@"
+}
 work=$(mktemp -d)
 trusted=$(mktemp -d)
-trap 'rm -rf "$work" "$trusted"' EXIT
+scratch=$(mktemp -d)
+trap 'rm -rf "$work" "$trusted" "$scratch"' EXIT
 git -C "$root" show "$tag:vt-quarantine" > "$trusted/vt-quarantine.py" 2>/dev/null ||
     { echo "No $tag here: git fetch --tags first."; exit 1; }
 mkdir "$trusted/tree"
@@ -51,8 +72,19 @@ fi
 # pins make (programs, package files, the Pythons and wheels, the MSI's tables), and Linux
 # packages have no install scripts. A new kind of file is refused until it's added there.
 echo "Comparing every file with the source at $tag (pinned downloads are cached):"
+# Downloads first, with network but without any release file; then the check, offline,
+# with the release files and the source read-only, and a throwaway copy of the cache in
+# its place (the Windows check unpacks Python into it; nothing it writes is kept).
+if ! jail net --ro-bind "$root/tools" "$root/tools" --bind "$cache" "$cache" --bind "$trusted" "$trusted" \
+        python3 -I -B "$root/tools/check_release.py" --fetch "$trusted/tree"; then
+    echo "Couldn't fetch the pinned downloads. Not signing."
+    exit 1
+fi
+cp -R "$cache/." "$scratch/"
 # shellcheck disable=SC2086  # one argument per release file, as above
-if ! python3 -I -B "$root/tools/check_release.py" "$trusted/tree" $present; then
+if ! jail nonet --ro-bind "$root/tools" "$root/tools" --bind "$scratch" "$cache" \
+        --ro-bind "$trusted" "$trusted" --ro-bind "$work" "$work" --chdir "$work" \
+        python3 -I -B "$root/tools/check_release.py" "$trusted/tree" $present; then
     echo "Not signing."
     exit 1
 fi
