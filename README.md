@@ -148,14 +148,14 @@ deleted. Files left in quarantine are unlocked, never deleted.
   needs the AppIndicator extension, and without it there is no icon (the program
   works the same, and `vt-quarantine --settings` still opens the settings). Tried on
   KDE Plasma, GNOME in Ubuntu 26.04 (extension on) and GNOME in Fedora 44 (extension
-  off); other desktops and extension versions are untested. The Windows tray was
-  tested in a Windows 11 VM, before this version's changes.
+  off); other desktops and extension versions are untested.
 - **Quit puts your browsers' download folders back, with limits.** An open
   Firefox-based browser switches when it restarts; an open Chromium-based browser
   can't be changed while it runs and keeps saving into the quarantine folder
   (unchecked, not locked) until vt-quarantine runs again. A download folder set
-  by a system policy stays as it is. Quit was tried on KDE Plasma; not yet on
-  Windows.
+  by a system policy stays as it is. Quit was tried on KDE Plasma and Windows 11.
+  The note that names flagged files left locked at Quit has only been run in unit
+  tests, not seen on screen.
 - **Opening a download from the browser while it's being checked fails.** It's
   locked for those seconds, so on Windows the browser's list of downloads shows
   "Windows cannot access the specified device, path, or file". Wait for the
@@ -210,12 +210,19 @@ own certificate check), locking files, the quarantine folder (hidden, and made
 again if deleted), browser setup for Chrome, Brave and Opera GX (with
 "Always open files of this type" turned off again), waiting while
 something is fullscreen, the clipboard, upgrading by hand (the key is kept),
-updating itself (2.2.3 to 2.3.0) and uninstalling.
+updating itself (2.2.3 to 2.3.0) and uninstalling. Also on a real Windows 11
+install (Windows To Go): installing, dark and light mode, the tray menu,
+Waterfox downloads, Quit and starting again, and uninstalling.
 
 - **The installer is unsigned.** SmartScreen warns once (**More info → Run
   anyway**) until it's code-signed and known.
-- **Firefox, Waterfox, LibreWolf, Floorp, Chromium, Vivaldi and Opera** are set
-  up the same way as the tested browsers, but only unit tests have run them.
+- **Opening the installer again (Repair or Uninstall)** was tried in a Windows 11
+  VM only, not yet on real hardware.
+- **Uninstalling with the API key window open** leaves the program folder behind
+  (empty), because that window keeps it in use. Close the window first.
+- **Firefox, LibreWolf, Floorp, Chromium, Vivaldi and Opera** are set up the same
+  way as the tested browsers (Chrome, Brave, Opera GX and Waterfox), but only
+  unit tests have run them.
 - **Opera GX asks where to save programs** (.exe, .msi) even with "Ask where to
   save" off, and Opera probably does too. The box opens in the quarantine
   folder, so Save keeps the file in quarantine; other downloads go there
