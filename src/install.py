@@ -814,14 +814,45 @@ def msi_package(path):
                 and os.path.isfile(path))
 
 
-def repair_then_start(source):
+def registered_package(product_code):
+    """The .msi file name Windows Installer recorded for this product, or "" if unknown."""
+    import ctypes
+    size = ctypes.c_uint(260)
+    name = ctypes.create_unicode_buffer(size.value)
+    if ctypes.WinDLL("msi").MsiGetProductInfoW(product_code, "PackageName", name, ctypes.byref(size)) != 0:
+        return ""
+    return name.value if re.fullmatch(r'[^\\/:"<>|?*\x00-\x1f]+\.msi', name.value, re.I) else ""
+
+
+def repair_source(product_code, package):
+    """What to repair from, and a folder to delete after. Windows only repairs from an .msi
+    named like the one it installed (vt-quarantine-2.9.1.msi after an update, not the site's
+    VirusTotal-Quarantine-Windows.msi), so a differently named one is copied under that name."""
+    if not msi_package(package):
+        return product_code, ""
+    name = registered_package(product_code)
+    if not name or name.lower() == re.split(r"[\\/]", package)[-1].lower():
+        return package, ""
+    folder = tempfile.mkdtemp(prefix="vtq-repair-")
+    try:
+        copy = os.path.join(folder, name)
+        shutil.copyfile(package, copy)
+    except OSError:
+        shutil.rmtree(folder, ignore_errors=True)
+        return package, ""
+    return copy, folder
+
+
+def repair_then_start(source, cleanup=""):
     """Windows: repair from the opened .msi (the one installed from may be gone, as after an
-    update), then start the app again whether or not that worked. Paths go in through the
-    environment, quoted, so no folder or user name can break the command line."""
+    update), delete the cleanup folder, then start the app again whether or not that worked.
+    Paths go in through the environment, quoted, so no folder or user name can break the
+    command line."""
     system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
-    env = dict(os.environ, VTQ_MSIEXEC=str(system / "msiexec.exe"), VTQ_SOURCE=source,
+    env = dict(os.environ, VTQ_MSIEXEC=str(system / "msiexec.exe"), VTQ_SOURCE=source, VTQ_CLEANUP=cleanup,
                VTQ_PYTHONW=str(gui_python()), VTQ_SCRIPT=str(Path(__file__).resolve()))
     line = ('cmd.exe /d /v:off /s /c ""%VTQ_MSIEXEC%" /fa "%VTQ_SOURCE%" /passive /norestart'
+            + (' & rd /s /q "%VTQ_CLEANUP%"' if cleanup else '') +
             ' & start "" "%VTQ_PYTHONW%" "%VTQ_SCRIPT%""')
     subprocess.Popen(line, executable=str(system / "cmd.exe"), env=env, close_fds=True, cwd=str(DATA_DIR),
                      creationflags=0x08000000 | 0x200)  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
@@ -836,7 +867,7 @@ def maintenance(product_code, package=""):
     pick = windows_message_box(MAINTENANCE_TEXT, APP, choices=("Repair", "Uninstall", "Cancel"))
     if pick == 0:
         stop_running()  # its files are locked
-        repair_then_start(package if msi_package(package) else product_code)
+        repair_then_start(*repair_source(product_code, package))
     elif pick == 1:
         msiexec = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msiexec.exe"
         # Not from inside the program's folder, or Windows can't remove that folder.
