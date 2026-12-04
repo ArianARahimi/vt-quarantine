@@ -365,7 +365,7 @@ def main():
                        help=argparse.SUPPRESS)  # macOS: opening VirusTotal Quarantine.app
     group.add_argument("--uninstall-app", action="store_true",
                        help=argparse.SUPPRESS)  # macOS: opening Uninstall VirusTotal Quarantine
-    group.add_argument("--maintenance", metavar="PRODUCT_CODE",
+    group.add_argument("--maintenance", nargs="+", metavar="PRODUCT_CODE [PACKAGE]",
                        help=argparse.SUPPRESS)  # Windows: the .msi opened again, with the app installed
     group.add_argument("-K", "--set-key", action="store_true", help="save your VirusTotal API key")
     group.add_argument("--key-window", action="store_true",
@@ -411,7 +411,7 @@ def main():
     if args.uninstall:
         return uninstall(keep_data=args.keep_data)
     if args.maintenance:
-        return maintenance(args.maintenance)
+        return maintenance(*args.maintenance) if len(args.maintenance) <= 2 else 1
     if args.set_key:
         return set_key()
     if args.key_window:

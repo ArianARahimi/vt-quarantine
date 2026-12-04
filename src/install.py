@@ -33,9 +33,9 @@ def gui_python():
     return MAC_PYTHON if MACOS and MAC_PYTHON.exists() else Path(sys.executable)
 
 
-def start_detached(cmd):
+def start_detached(cmd, cwd=None):
     """Windows: start a program that outlives this one, with no console."""
-    subprocess.Popen(cmd, close_fds=True, cwd=str(DATA_DIR),
+    subprocess.Popen(cmd, close_fds=True, cwd=str(cwd or DATA_DIR),
                      creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
 
 
@@ -808,18 +808,39 @@ def uninstall(keep_data=False, stop=True):
 MAINTENANCE_TEXT = f"{APP} is already installed.\n\nRepair puts back any program files that went missing. Uninstall removes it and puts your browsers back."
 
 
-def maintenance(product_code):
+def msi_package(path):
+    """The .msi that was opened (Windows Installer's OriginalDatabase), if it's a usable path."""
+    return bool(re.fullmatch(r'(?:[A-Za-z]:|\\\\[^\\"]+\\[^\\"]+)\\[^"<>|?*\x00-\x1f]*\.msi', path or "", re.I)
+                and os.path.isfile(path))
+
+
+def repair_then_start(source):
+    """Windows: repair from the opened .msi (the one installed from may be gone, as after an
+    update), then start the app again whether or not that worked. Paths go in through the
+    environment, quoted, so no folder or user name can break the command line."""
+    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+    env = dict(os.environ, VTQ_MSIEXEC=str(system / "msiexec.exe"), VTQ_SOURCE=source,
+               VTQ_PYTHONW=str(gui_python()), VTQ_SCRIPT=str(Path(__file__).resolve()))
+    line = ('cmd.exe /d /v:off /s /c ""%VTQ_MSIEXEC%" /fa "%VTQ_SOURCE%" /passive /norestart'
+            ' & start "" "%VTQ_PYTHONW%" "%VTQ_SCRIPT%""')
+    subprocess.Popen(line, executable=str(system / "cmd.exe"), env=env, close_fds=True, cwd=str(DATA_DIR),
+                     creationflags=0x08000000 | 0x200)  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+
+
+def maintenance(product_code, package=""):
     """Windows: the .msi was opened with the app already installed. Ask Repair or
     Uninstall in a box that follows dark mode, then start that and leave: the program's
     own files can't be replaced or removed while this copy runs."""
     if not WINDOWS or not re.fullmatch(r"\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}", product_code):
         return 1
     pick = windows_message_box(MAINTENANCE_TEXT, APP, choices=("Repair", "Uninstall", "Cancel"))
-    if pick < 2:
+    if pick == 0:
+        stop_running()  # its files are locked
+        repair_then_start(package if msi_package(package) else product_code)
+    elif pick == 1:
         msiexec = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msiexec.exe"
-        if pick == 0:
-            stop_running()  # its files are locked; the install starts it again
-        start_detached([str(msiexec), ("/fa", "/x")[pick], product_code, "/passive", "/norestart"])
+        # Not from inside the program's folder, or Windows can't remove that folder.
+        start_detached([str(msiexec), "/x", product_code, "/passive", "/norestart"], cwd=HOME)
     return 0
 
 

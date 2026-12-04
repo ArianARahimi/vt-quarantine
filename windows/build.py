@@ -249,7 +249,7 @@ def wxs(ver, icon, script, python, wheels):
     <CustomAction Id="Start" Property="PYTHONW" ExeCommand="&quot;[#Script]&quot;" Return="asyncNoWait"/>
     <!-- Opening this .msi with the app installed: the app asks Repair or Uninstall in a box
          that follows dark mode (an installer wizard can't), then runs it after this ends. -->
-    <CustomAction Id="Maintenance" Property="PYTHONW" ExeCommand="&quot;[#Script]&quot; --maintenance [ProductCode]"
+    <CustomAction Id="Maintenance" Property="PYTHONW" ExeCommand="&quot;[#Script]&quot; --maintenance [ProductCode] &quot;[OriginalDatabase]&quot;"
                   Return="asyncNoWait"/>
     <!-- Started from the installer window too: whether starting it from the install
          itself works on real Windows is untested (a second copy just exits). -->

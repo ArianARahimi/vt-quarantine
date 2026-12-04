@@ -217,7 +217,8 @@ Waterfox downloads, Quit and starting again, and uninstalling.
 - **The installer is unsigned.** SmartScreen warns once (**More info → Run
   anyway**) until it's code-signed and known.
 - **Opening the installer again (Repair or Uninstall)** was tried in a Windows 11
-  VM only, not yet on real hardware.
+  VM only (also on a copy installed by an update), not yet on real hardware. A
+  repair that fails says nothing; the program starts again either way.
 - **Uninstalling with the API key window open** leaves the program folder behind
   (empty), because that window keeps it in use. Close the window first.
 - **Firefox, LibreWolf, Floorp, Chromium, Vivaldi and Opera** are set up the same
