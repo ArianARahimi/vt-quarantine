@@ -1234,14 +1234,20 @@ def run_dialog(title, items, size, themed=(), text_colours=None, on_init=None, o
             gdi32.DeleteObject(brush)
 
 
-def windows_message_box(text, title, ask=False):
+def windows_message_box(text, title, ask=False, choices=()):
     """A message box that follows dark mode: all of the text, up until answered. ask: a
     warning with Yes and No, where No is the default (Enter, Esc and the close button
-    mean No); otherwise information with OK. True for Yes or OK."""
+    mean No); otherwise information with OK. True for Yes or OK. choices: information
+    with these buttons instead, the last one the default (and Esc); returns the number
+    of the one picked (the last one if the box can't open)."""
     ICON, TEXT = 100, 101
     IDOK, IDCANCEL, IDYES, IDNO = 1, 2, 6, 7
-    buttons = [(IDYES, "Yes"), (IDNO, "No")] if ask else [(IDOK, "OK")]
-    default = IDNO if ask else IDOK
+    if choices:
+        buttons = [(10 + i, label) for i, label in enumerate(choices)]
+        default = buttons[-1][0]
+    else:
+        buttons = [(IDYES, "Yes"), (IDNO, "No")] if ask else [(IDOK, "OK")]
+        default = IDNO if ask else IDOK
     width, height = 262, 80  # dialog units: the height is fitted to the text when it opens
     items = [(0x82, "", ICON, 10, 10, 21, 20, 0x3, 0),  # SS_ICON
              (0x82, text, TEXT, 40, 10, width - 50, 20, 0x80, 0)]  # SS_NOPREFIX
@@ -1287,13 +1293,15 @@ def windows_message_box(text, title, ask=False):
         user32.SetFocus(user32.GetDlgItem(hwnd, default))
 
     def on_message(hwnd, msg, wparam, lparam):
-        if msg == 0x111 and (ident := wparam & 0xFFFF) in (IDOK, IDCANCEL, IDYES, IDNO):  # WM_COMMAND
+        if msg == 0x111 and (ident := wparam & 0xFFFF) in (IDCANCEL, *(i for i, _ in buttons)):  # WM_COMMAND
             user32.EndDialog(hwnd, default if ident == IDCANCEL else ident)
             return 1
         return None
 
     themed = [(ident, "") for ident, _ in buttons]
     result = run_dialog(title, items, (width, height), themed, on_init=on_init, on_message=on_message)
+    if choices:
+        return result - 10 if result >= 10 else len(choices) - 1
     if result == -1:  # Windows' own box, light but working
         result = user32.MessageBoxW(None, text, title, (0x4 | 0x30 | 0x100 if ask else 0x40) | 0x10000)
     return result in (IDYES, IDOK)
@@ -5571,6 +5579,24 @@ def uninstall(keep_data=False, stop=True):
         print(f"Files still in quarantine are unlocked and left in place: {QUARANTINE}")
 
 
+MAINTENANCE_TEXT = f"{APP} is already installed.\n\nRepair puts back any program files that went missing. Uninstall removes it and puts your browsers back."
+
+
+def maintenance(product_code):
+    """Windows: the .msi was opened with the app already installed. Ask Repair or
+    Uninstall in a box that follows dark mode, then start that and leave: the program's
+    own files can't be replaced or removed while this copy runs."""
+    if not WINDOWS or not re.fullmatch(r"\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}", product_code):
+        return 1
+    pick = windows_message_box(MAINTENANCE_TEXT, APP, choices=("Repair", "Uninstall", "Cancel"))
+    if pick < 2:
+        msiexec = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msiexec.exe"
+        if pick == 0:
+            stop_running()  # its files are locked; the install starts it again
+        start_detached([str(msiexec), ("/fa", "/x")[pick], product_code, "/passive", "/norestart"])
+    return 0
+
+
 def check():
     """Fetch what's missing and make sure notifications work, without running."""
     print(f"vt-quarantine {VERSION}, Python {platform.python_version()} on {sys.platform}\n"
@@ -6620,6 +6646,8 @@ def main():
                        help=argparse.SUPPRESS)  # macOS: opening VirusTotal Quarantine.app
     group.add_argument("--uninstall-app", action="store_true",
                        help=argparse.SUPPRESS)  # macOS: opening Uninstall VirusTotal Quarantine
+    group.add_argument("--maintenance", metavar="PRODUCT_CODE",
+                       help=argparse.SUPPRESS)  # Windows: the .msi opened again, with the app installed
     group.add_argument("-K", "--set-key", action="store_true", help="save your VirusTotal API key")
     group.add_argument("--key-window", action="store_true",
                        help=argparse.SUPPRESS)  # Windows: the "Enter key" notification's window
@@ -6663,6 +6691,8 @@ def main():
         parser.error("--purge and --keep-data only go with --uninstall")
     if args.uninstall:
         return uninstall(keep_data=args.keep_data)
+    if args.maintenance:
+        return maintenance(args.maintenance)
     if args.set_key:
         return set_key()
     if args.key_window:

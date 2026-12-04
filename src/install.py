@@ -805,6 +805,24 @@ def uninstall(keep_data=False, stop=True):
         print(f"Files still in quarantine are unlocked and left in place: {QUARANTINE}")
 
 
+MAINTENANCE_TEXT = f"{APP} is already installed.\n\nRepair puts back any program files that went missing. Uninstall removes it and puts your browsers back."
+
+
+def maintenance(product_code):
+    """Windows: the .msi was opened with the app already installed. Ask Repair or
+    Uninstall in a box that follows dark mode, then start that and leave: the program's
+    own files can't be replaced or removed while this copy runs."""
+    if not WINDOWS or not re.fullmatch(r"\{[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}\}", product_code):
+        return 1
+    pick = windows_message_box(MAINTENANCE_TEXT, APP, choices=("Repair", "Uninstall", "Cancel"))
+    if pick < 2:
+        msiexec = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msiexec.exe"
+        if pick == 0:
+            stop_running()  # its files are locked; the install starts it again
+        start_detached([str(msiexec), ("/fa", "/x")[pick], product_code, "/passive", "/norestart"])
+    return 0
+
+
 def check():
     """Fetch what's missing and make sure notifications work, without running."""
     print(f"vt-quarantine {VERSION}, Python {platform.python_version()} on {sys.platform}\n"

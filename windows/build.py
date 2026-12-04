@@ -247,10 +247,15 @@ def wxs(ver, icon, script, python, wheels):
     <CustomAction Id="StopForUpgrade" Property="PYTHONW" ExeCommand="&quot;[#Script]&quot; --uninstall --keep-data"
                   Execute="deferred" Impersonate="yes" Return="ignore"/>
     <CustomAction Id="Start" Property="PYTHONW" ExeCommand="&quot;[#Script]&quot;" Return="asyncNoWait"/>
+    <!-- Opening this .msi with the app installed: the app asks Repair or Uninstall in a box
+         that follows dark mode (an installer wizard can't), then runs it after this ends. -->
+    <CustomAction Id="Maintenance" Property="PYTHONW" ExeCommand="&quot;[#Script]&quot; --maintenance [ProductCode]"
+                  Return="asyncNoWait"/>
     <!-- Started from the installer window too: whether starting it from the install
          itself works on real Windows is untested (a second copy just exits). -->
     <InstallUISequence>
       <Custom Action="SetPython" After="CostFinalize"/>
+      <Custom Action="Maintenance" After="SetPython">Installed AND NOT REMOVE AND NOT REINSTALL AND NOT UPGRADINGPRODUCTCODE AND NOT PATCH</Custom>
       <Custom Action="Start" After="ExecuteAction">NOT REMOVE</Custom>
     </InstallUISequence>
     <InstallExecuteSequence>
@@ -291,6 +296,8 @@ def check_sequence(msi):
     for action, kind, *_ in msi_table(msi, "CustomAction"):
         if int(kind) & 0x400 and action in seq and not first < seq[action] < last:  # InScript (deferred)
             sys.exit(f"{msi}: deferred action {action} is at {seq[action]}, outside {first}..{last}")
+    if "Maintenance" not in {row[0] for row in msi_table(msi, "InstallUISequence")}:
+        sys.exit(f"{msi}: the Repair/Uninstall box (Maintenance) isn't in the install UI sequence")
     for action in ("Purge", "StopForUpgrade"):  # these run the installed script: before it's removed
         if not first < seq[action] < seq["RemoveFiles"]:
             sys.exit(f"{msi}: {action} is at {seq[action]}, not before RemoveFiles")

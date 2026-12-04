@@ -617,14 +617,20 @@ def run_dialog(title, items, size, themed=(), text_colours=None, on_init=None, o
             gdi32.DeleteObject(brush)
 
 
-def windows_message_box(text, title, ask=False):
+def windows_message_box(text, title, ask=False, choices=()):
     """A message box that follows dark mode: all of the text, up until answered. ask: a
     warning with Yes and No, where No is the default (Enter, Esc and the close button
-    mean No); otherwise information with OK. True for Yes or OK."""
+    mean No); otherwise information with OK. True for Yes or OK. choices: information
+    with these buttons instead, the last one the default (and Esc); returns the number
+    of the one picked (the last one if the box can't open)."""
     ICON, TEXT = 100, 101
     IDOK, IDCANCEL, IDYES, IDNO = 1, 2, 6, 7
-    buttons = [(IDYES, "Yes"), (IDNO, "No")] if ask else [(IDOK, "OK")]
-    default = IDNO if ask else IDOK
+    if choices:
+        buttons = [(10 + i, label) for i, label in enumerate(choices)]
+        default = buttons[-1][0]
+    else:
+        buttons = [(IDYES, "Yes"), (IDNO, "No")] if ask else [(IDOK, "OK")]
+        default = IDNO if ask else IDOK
     width, height = 262, 80  # dialog units: the height is fitted to the text when it opens
     items = [(0x82, "", ICON, 10, 10, 21, 20, 0x3, 0),  # SS_ICON
              (0x82, text, TEXT, 40, 10, width - 50, 20, 0x80, 0)]  # SS_NOPREFIX
@@ -670,13 +676,15 @@ def windows_message_box(text, title, ask=False):
         user32.SetFocus(user32.GetDlgItem(hwnd, default))
 
     def on_message(hwnd, msg, wparam, lparam):
-        if msg == 0x111 and (ident := wparam & 0xFFFF) in (IDOK, IDCANCEL, IDYES, IDNO):  # WM_COMMAND
+        if msg == 0x111 and (ident := wparam & 0xFFFF) in (IDCANCEL, *(i for i, _ in buttons)):  # WM_COMMAND
             user32.EndDialog(hwnd, default if ident == IDCANCEL else ident)
             return 1
         return None
 
     themed = [(ident, "") for ident, _ in buttons]
     result = run_dialog(title, items, (width, height), themed, on_init=on_init, on_message=on_message)
+    if choices:
+        return result - 10 if result >= 10 else len(choices) - 1
     if result == -1:  # Windows' own box, light but working
         result = user32.MessageBoxW(None, text, title, (0x4 | 0x30 | 0x100 if ask else 0x40) | 0x10000)
     return result in (IDYES, IDOK)
