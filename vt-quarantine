@@ -280,13 +280,9 @@ def user_dir(kind):
     return xdg_user_dir(kind, HOME / name)
 
 
-def desktop_dir():
-    return user_dir("DESKTOP")
-
-
 RELEASE_DIR = downloads_dir()
 QUARANTINE = RELEASE_DIR / ".quarantine"
-DESKTOP_DIR = desktop_dir()
+DESKTOP_DIR = user_dir("DESKTOP")
 FOLDER_WATCH = CONFIG_DIR / "folder-watch"  # move (the default), check or off
 MAC_PRIVATE_WATCH = CONFIG_DIR / "watch-desktop-documents"  # macOS: asks for permission
 UPLOAD_DOCUMENTS = CONFIG_DIR / "upload-documents"  # unknown documents upload without asking
