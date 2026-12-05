@@ -284,6 +284,7 @@ RELEASE_DIR = downloads_dir()
 QUARANTINE = RELEASE_DIR / ".quarantine"
 DESKTOP_DIR = user_dir("DESKTOP")
 FOLDER_WATCH = CONFIG_DIR / "folder-watch"  # move (the default), check or off
+FULLSCREEN_CHECK = CONFIG_DIR / "fullscreen-check"  # auto (the default), 5, 10, 30, 60 or off
 MAC_PRIVATE_WATCH = CONFIG_DIR / "watch-desktop-documents"  # macOS: asks for permission
 UPLOAD_DOCUMENTS = CONFIG_DIR / "upload-documents"  # unknown documents upload without asking
 DOCUMENTS_NOTE_SHOWN = CONFIG_DIR / "documents-note-shown"  # the one-time note about it

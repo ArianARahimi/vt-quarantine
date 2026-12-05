@@ -7,9 +7,11 @@
 # as it's gone. Download notifications always show: someone who is downloading things
 # isn't absorbed in a game.
 
-# Rechecks start quick (a video closed soon) and slow down during a long game.
+# Auto rechecks start quick (a video closed soon) and slow down during a long game.
 FULLSCREEN_RECHECK_SECONDS = 5
-FULLSCREEN_RECHECK_MAX = 60
+FULLSCREEN_RECHECK_MAX = 256
+FULLSCREEN_LABELS = (("auto", "Auto"), ("5", "5s"), ("10", "10s"), ("30", "30s"), ("60", "60s"),
+                     ("off", "Disable"))
 KWIN_SCRIPT = """\
 const full = workspace.windowList().some(w => w.fullScreen && !w.minimized &&
     (w.onAllDesktops || w.desktops.some(d => d.id === workspace.currentDesktop.id)));
@@ -91,14 +93,28 @@ def screen_taken():
         return False
 
 
+def fullscreen_check():
+    """How often a waiting notification looks again: auto, 5, 10, 30, 60 (seconds) or off."""
+    try:
+        value = FULLSCREEN_CHECK.read_text().strip()
+    except OSError:
+        return "auto"
+    return value if value in dict(FULLSCREEN_LABELS) else "auto"
+
+
+def set_fullscreen_check(value):
+    save_file(FULLSCREEN_CHECK, value)
+
+
 def wait_for_free_screen(what):
-    """Wait while something is fullscreen. True if it had to."""
+    """Wait while something is fullscreen. True if it had to. Reads the setting on
+    each pass, so a change in the tray applies to a wait already going."""
     waited = False
     delay = FULLSCREEN_RECHECK_SECONDS
-    while screen_taken():
+    while (check := fullscreen_check()) != "off" and screen_taken():
         if not waited:
             log(f"{what} waits until nothing is fullscreen")
             waited = True
-        time.sleep(delay)
+        time.sleep(delay if check == "auto" else int(check))
         delay = min(delay * 2, FULLSCREEN_RECHECK_MAX)
     return waited

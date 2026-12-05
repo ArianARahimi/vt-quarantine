@@ -94,6 +94,7 @@ On Windows and Linux, click the tray icon (on Windows you can also open VirusTot
 - **Upload unknown documents** (Windows and Linux): off by default. When on, PDF, Word, Excel, PowerPoint and similar files VirusTotal has never seen are uploaded without asking. Paid VirusTotal subscribers can search and download anything uploaded, so leave it off if you download documents with personal details.
 - **Run on startup:** on by default. On Windows it's the same switch as in Task Manager; on Linux it turns the login service on or off (the running copy keeps running). A ✓ shows when it's on. While it's off, downloads wait in quarantine until you open it.
 - **Other downloads** (saved outside the quarantine folder): **Move into quarantine** checks them and puts them back where you saved them. **Check only** leaves them where they are and only notifies if the file is flagged. **Off** ignores all.
+- **Fullscreen check** (Windows and Linux): how often a note waiting for a fullscreen app looks again. **Auto**, the default, starts at 5 seconds and slows down to 256 seconds during a long game. **5s** to **60s** look again at that pace. **Disable** shows notes straight away, even over a game.
 - **Watched folders:** **Add a folder…** watches a custom folder. **Forget extra folders** clears all custom folders, and any it picked up from Save As.
 - **Quit:** your browsers save to their usual download folders again (open ones once they restart), and downloads aren't checked until you start it again. Anything still in quarantine is unlocked, except flagged files you haven't answered: they stay locked, the note names them, and you're asked about them again at the next start. Starting it again points the browsers back at quarantine.
 
@@ -109,8 +110,9 @@ It starts when you log in. If it doesn't have your API key yet, it asks for it e
 
 While a game, a video or a presentation fills the screen, vt-quarantine keeps
 everything that isn't about a download to itself: update offers, update notes
-and the first-run browser setup wait, and appear the moment the fullscreen app
-is gone. Updates aren't installed in the middle of a game either.
+and the first-run browser setup wait, and appear once the fullscreen app is
+gone. Updates aren't installed in the middle of a game either. **Fullscreen
+check** in the settings sets how often it looks again.
 
 Notifications about downloads still show straight away: if you're downloading
 something, you're not absorbed in a game.
@@ -245,6 +247,8 @@ vt-quarantine -W, --watch-folders MODE downloads saved somewhere else: move (tak
                                        quarantine, then put back), check or off
 vt-quarantine -D, --upload-documents on  upload unknown documents without asking
                                        (off, the default: ask first)
+vt-quarantine --fullscreen-check auto  how often a note held back by a fullscreen app
+                                       looks again: auto, 5, 10, 30, 60 or off
 vt-quarantine --settings               open the settings window
 vt-quarantine --add-folder FOLDER      also watch FOLDER for downloads saved there
 vt-quarantine -F, --forget-safe        forget the files you marked safe

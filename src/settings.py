@@ -143,14 +143,16 @@ QUIT_TEXT = ("Your browsers save downloads to their usual folders again (open on
              f"they aren't checked until you start {APP} again. Anything still in quarantine is unlocked, except flagged files.")
 
 
-def tray_menu(mode, extras, startup, waiting_for_key, can_update, documents=False):
+def tray_menu(mode, extras, startup, waiting_for_key, can_update, documents=False, fullscreen="auto"):
     """The menu as (id, label, flags) rows, (label, rows) for a submenu, None for a line."""
     rows = [(2, "Open quarantine folder", set())]
     if waiting_for_key:
         rows.append((3, "Enter API key…", set()))
     modes = [(10 + i, label, {"radio", "checked"} if m == mode else {"radio"}) for i, (m, label) in enumerate(MODE_LABELS)]
     folders = [(20, "Add a folder…", set()), (21, "Forget extra folders", set() if extras else {"grayed"})]
-    rows += [None, ("Other downloads", modes), ("Watched folders", folders),
+    # A ✓ on the chosen interval, not a radio dot.
+    checks = [(60 + i, label, {"checked"} if v == fullscreen else set()) for i, (v, label) in enumerate(FULLSCREEN_LABELS)]
+    rows += [None, ("Other downloads", modes), ("Watched folders", folders), ("Fullscreen check", checks),
              (25, "Upload unknown documents", {"checked"} if documents else set()), None]
     if startup is not None:  # None: nothing to switch (a copy that isn't set to start at login)
         rows.append((30, "Run on startup", {"checked"} if startup else set()))
@@ -189,6 +191,8 @@ class TrayBase:
                     KEY_SAVED.set()
             elif 10 <= ident < 10 + len(MODE_LABELS):
                 set_watch_mode(MODE_LABELS[ident - 10][0])
+            elif 60 <= ident < 60 + len(FULLSCREEN_LABELS):
+                set_fullscreen_check(FULLSCREEN_LABELS[ident - 60][0])
             elif ident == 20:
                 folder = pick_folder()
                 if folder is False:
@@ -220,7 +224,7 @@ class TrayBase:
         lists = read_watch_list()
         return tray_menu(watch_mode(), bool(lists["added"] or lists["learned"]), startup_state(),
                          self.waiting_for_key and self.can_enter_key, self.updater is not None,
-                         upload_documents())
+                         upload_documents(), fullscreen_check())
 
     def status_changed(self):
         """The tooltip text changed."""

@@ -387,6 +387,10 @@ def main():
     group.add_argument("-D", "--upload-documents", choices=("on", "off"),
                        help="upload unknown documents (PDF, Word, Excel...) without asking: "
                             "off (the default) or on")
+    group.add_argument("--fullscreen-check", choices=[v for v, _ in FULLSCREEN_LABELS],
+                       help="how often a note held back by a fullscreen window looks again: auto "
+                            "(the default: 5 s, slowing to 256 s), 5, 10, 30, 60 (seconds) or off "
+                            "(notes never wait)")
     group.add_argument("--settings", action="store_true",
                        help="open the settings window (what opening the app again does)")
     group.add_argument("--add-folder", metavar="FOLDER",
@@ -428,6 +432,11 @@ def main():
         set_upload_documents(args.upload_documents == "on")
         print(f"Upload unknown documents is on.\n\n{DOCUMENTS_WARNING}" if args.upload_documents == "on"
               else "Upload unknown documents is off: you're asked before each unknown document is uploaded.")
+        return 0
+    if args.fullscreen_check:
+        set_fullscreen_check(args.fullscreen_check)
+        print("Notes no longer wait while something is fullscreen." if args.fullscreen_check == "off"
+              else f"Fullscreen check: {dict(FULLSCREEN_LABELS)[args.fullscreen_check]}.")
         return 0
     if args.settings:
         return settings()
