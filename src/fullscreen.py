@@ -11,7 +11,7 @@
 FULLSCREEN_RECHECK_SECONDS = 5
 FULLSCREEN_RECHECK_MAX = 256
 FULLSCREEN_LABELS = (("auto", "Auto"), ("5", "5s"), ("10", "10s"), ("30", "30s"), ("60", "60s"),
-                     ("off", "Disable"))
+                     ("120", "120s"), ("off", "Disable"))
 KWIN_SCRIPT = """\
 const full = workspace.windowList().some(w => w.fullScreen && !w.minimized &&
     (w.onAllDesktops || w.desktops.some(d => d.id === workspace.currentDesktop.id)));
@@ -94,7 +94,7 @@ def screen_taken():
 
 
 def fullscreen_check():
-    """How often a waiting notification looks again: auto, 5, 10, 30, 60 (seconds) or off."""
+    """How often a waiting notification looks again: auto, 5, 10, 30, 60, 120 (seconds) or off."""
     try:
         value = FULLSCREEN_CHECK.read_text().strip()
     except OSError:

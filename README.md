@@ -199,6 +199,9 @@ deleted. Files left in quarantine are unlocked, never deleted.
   either.
 - **Waiting for fullscreen apps works on Windows, KDE Plasma and X11 desktops.**
   GNOME on Wayland and macOS give programs no way to tell.
+- **The Fullscreen check menu isn't tested on a real KDE or Windows tray yet.**
+  The menu layout is tested on a private bus; the new 120s entry is covered by
+  unit tests only.
 </details>
 
 <details>
