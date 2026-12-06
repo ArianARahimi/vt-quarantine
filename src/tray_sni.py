@@ -6,7 +6,42 @@
 SNI_ITEM, SNI_MENU = "/StatusNotifierItem", "/Menu"
 SNI_IFACE, MENU_IFACE = "org.kde.StatusNotifierItem", "com.canonical.dbusmenu"
 SNI_WATCHER = "org.kde.StatusNotifierWatcher"
-SNI_ICON = "security-high"
+SNI_ICON_SIZES = (22, 32, 48)
+
+
+SHIELD_CACHE = []  # drawn once, on first use
+
+
+def shield_pixmaps():
+    """The blue shield with a white tick as StatusNotifierItem pixmaps (ARGB, network order),
+    drawn here because theme icons are green and differ from desktop to desktop."""
+    def edge(px, py, ax, ay, bx, by):  # distance from a point to a segment
+        dx, dy = bx - ax, by - ay
+        k = max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+        return ((px - ax - k * dx) ** 2 + (py - ay - k * dy) ** 2) ** 0.5
+
+    if SHIELD_CACHE:
+        return SHIELD_CACHE
+    out, ss = [], 3
+    for size in SNI_ICON_SIZES:
+        data = bytearray()
+        for y in range(size):
+            for x in range(size):
+                hit = tick = 0
+                for sy in range(ss):
+                    for sx in range(ss):
+                        u, v = (x * ss + sx + 0.5) / (size * ss), (y * ss + sy + 0.5) / (size * ss)
+                        half = 0.40 if v < 0.55 else 0.40 * (1 - ((v - 0.55) / 0.40) ** 1.6)
+                        if 0.06 <= v <= 0.95 and abs(u - 0.5) <= max(half, 0):
+                            hit += 1
+                            tick += min(edge(u, v, 0.31, 0.50, 0.45, 0.64), edge(u, v, 0.45, 0.64, 0.69, 0.38)) < 0.055
+                lift = 1 - y / size
+                t = tick / max(hit, 1)
+                rgb = [round(c + (255 - c) * t) for c in (37 + 30 * lift, 99 + 40 * lift, 235)]
+                data += bytes((round(255 * hit / ss ** 2), *rgb))
+        out.append((size, size, bytes(data)))
+    SHIELD_CACHE.extend(out)
+    return out
 MAX_HOSTS = 16  # programs allowed to have asked for the menu
 MENU_SLACK = 0.4  # seconds: a click this soon after the menu opens is the tail of the click that opened it
 PRUNE_EVERY = 5  # seconds between scans for hosts that left the bus (each is a blocking call)
@@ -189,12 +224,12 @@ class SniTray(TrayBase):
     def properties(self, iface):
         if iface == SNI_IFACE:
             return {"Category": ("s", "ApplicationStatus"), "Id": ("s", "vt-quarantine"), "Title": ("s", APP),
-                    "Status": ("s", "Active"), "WindowId": ("u", 0), "IconName": ("s", SNI_ICON),
-                    "IconThemePath": ("s", ""), "IconPixmap": ("a(iiay)", []),
+                    "Status": ("s", "Active"), "WindowId": ("u", 0), "IconName": ("s", ""),
+                    "IconThemePath": ("s", ""), "IconPixmap": ("a(iiay)", shield_pixmaps()),
                     "OverlayIconName": ("s", ""), "OverlayIconPixmap": ("a(iiay)", []),
                     "AttentionIconName": ("s", ""), "AttentionIconPixmap": ("a(iiay)", []),
                     "AttentionMovieName": ("s", ""), "ItemIsMenu": ("b", True),
-                    "Menu": ("o", SNI_MENU), "ToolTip": ("(sa(iiay)ss)", (SNI_ICON, [], APP, self.status))}
+                    "Menu": ("o", SNI_MENU), "ToolTip": ("(sa(iiay)ss)", ("", shield_pixmaps(), APP, self.status))}
         if iface == MENU_IFACE:
             return {"Version": ("u", 3), "TextDirection": ("s", "ltr"), "Status": ("s", "normal"),
                     "IconThemePath": ("as", [])}
