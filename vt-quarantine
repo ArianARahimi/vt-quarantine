@@ -5068,17 +5068,57 @@ MENU_ENTRY = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") 
 MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."
 
 
+MENU_ICON = MENU_ENTRY.parents[1] / "vt-quarantine" / "vt-quarantine.svg"
+# Same drawing as linux/vt-quarantine.svg, which the packages ship.
+ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+<defs>
+<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="128" y1="15" x2="124" y2="243"><stop offset="0" stop-color="#1e4fc4"/><stop offset="1" stop-color="#4f93f7"/></linearGradient>
+<linearGradient id="s" gradientUnits="userSpaceOnUse" x1="40" y1="20" x2="200" y2="180"><stop offset="0" stop-color="#0c2a6e"/><stop offset="1" stop-color="#0c2a6e" stop-opacity="0"/></linearGradient>
+<linearGradient id="t" gradientUnits="userSpaceOnUse" x1="0" y1="165" x2="0" y2="95"><stop offset="0" stop-color="#dbe9ff"/><stop offset="1" stop-color="#fff"/></linearGradient>
+<clipPath id="c"><path d="M230.4 15.3 L230.4 140.8 L230.1 143.3 L229.5 145.9 L228.7 148.4 L227.8 151 L226.7 153.6 L225.4 156.1 L224.1 158.7 L222.6 161.2 L220.9 163.8 L219.2 166.4 L217.4 168.9 L215.4 171.5 L213.4 174 L211.3 176.6 L209 179.2 L206.7 181.7 L204.3 184.3 L201.8 186.8 L199.2 189.4 L196.6 192 L193.8 194.5 L191 197.1 L188.1 199.6 L185.1 202.2 L182.1 204.8 L179 207.3 L175.8 209.9 L172.5 212.4 L169.1 215 L165.7 217.6 L162.2 220.1 L158.7 222.7 L155.1 225.2 L151.4 227.8 L147.7 230.4 L143.8 232.9 L140 235.5 L136 238 L132 240.6 L128 243.2 L128 243.2 L123.9 240.6 L119.9 238 L115.9 235.5 L112.1 232.9 L108.3 230.4 L104.5 227.8 L100.8 225.2 L97.2 222.7 L93.7 220.1 L90.2 217.6 L86.8 215 L83.4 212.4 L80.2 209.9 L77 207.3 L73.8 204.8 L70.8 202.2 L67.8 199.6 L64.9 197.1 L62.1 194.5 L59.3 192 L56.7 189.4 L54.1 186.8 L51.6 184.3 L49.2 181.7 L46.9 179.2 L44.6 176.6 L42.5 174 L40.5 171.5 L38.5 168.9 L36.7 166.4 L35 163.8 L33.4 161.2 L31.9 158.7 L30.5 156.1 L29.2 153.6 L28.1 151 L27.2 148.4 L26.4 145.9 L25.8 143.3 L25.6 140.8 L25.6 15.3Z"/></clipPath></defs>
+<path d="M230.4 23.3 L230.4 148.8 L230.1 151.3 L229.5 153.9 L228.7 156.4 L227.8 159 L226.7 161.6 L225.4 164.1 L224.1 166.7 L222.6 169.2 L220.9 171.8 L219.2 174.4 L217.4 176.9 L215.4 179.5 L213.4 182 L211.3 184.6 L209 187.2 L206.7 189.7 L204.3 192.3 L201.8 194.8 L199.2 197.4 L196.6 200 L193.8 202.5 L191 205.1 L188.1 207.6 L185.1 210.2 L182.1 212.8 L179 215.3 L175.8 217.9 L172.5 220.4 L169.1 223 L165.7 225.6 L162.2 228.1 L158.7 230.7 L155.1 233.2 L151.4 235.8 L147.7 238.4 L143.8 240.9 L140 243.5 L136 246 L132 248.6 L128 251.2 L128 251.2 L123.9 248.6 L119.9 246 L115.9 243.5 L112.1 240.9 L108.3 238.4 L104.5 235.8 L100.8 233.2 L97.2 230.7 L93.7 228.1 L90.2 225.6 L86.8 223 L83.4 220.4 L80.2 217.9 L77 215.3 L73.8 212.8 L70.8 210.2 L67.8 207.6 L64.9 205.1 L62.1 202.5 L59.3 200 L56.7 197.4 L54.1 194.8 L51.6 192.3 L49.2 189.7 L46.9 187.2 L44.6 184.6 L42.5 182 L40.5 179.5 L38.5 176.9 L36.7 174.4 L35 171.8 L33.4 169.2 L31.9 166.7 L30.5 164.1 L29.2 161.6 L28.1 159 L27.2 156.4 L26.4 153.9 L25.8 151.3 L25.6 148.8 L25.6 23.3Z" fill="#163b94"/>
+<path d="M230.4 15.3 L230.4 140.8 L230.1 143.3 L229.5 145.9 L228.7 148.4 L227.8 151 L226.7 153.6 L225.4 156.1 L224.1 158.7 L222.6 161.2 L220.9 163.8 L219.2 166.4 L217.4 168.9 L215.4 171.5 L213.4 174 L211.3 176.6 L209 179.2 L206.7 181.7 L204.3 184.3 L201.8 186.8 L199.2 189.4 L196.6 192 L193.8 194.5 L191 197.1 L188.1 199.6 L185.1 202.2 L182.1 204.8 L179 207.3 L175.8 209.9 L172.5 212.4 L169.1 215 L165.7 217.6 L162.2 220.1 L158.7 222.7 L155.1 225.2 L151.4 227.8 L147.7 230.4 L143.8 232.9 L140 235.5 L136 238 L132 240.6 L128 243.2 L128 243.2 L123.9 240.6 L119.9 238 L115.9 235.5 L112.1 232.9 L108.3 230.4 L104.5 227.8 L100.8 225.2 L97.2 222.7 L93.7 220.1 L90.2 217.6 L86.8 215 L83.4 212.4 L80.2 209.9 L77 207.3 L73.8 204.8 L70.8 202.2 L67.8 199.6 L64.9 197.1 L62.1 194.5 L59.3 192 L56.7 189.4 L54.1 186.8 L51.6 184.3 L49.2 181.7 L46.9 179.2 L44.6 176.6 L42.5 174 L40.5 171.5 L38.5 168.9 L36.7 166.4 L35 163.8 L33.4 161.2 L31.9 158.7 L30.5 156.1 L29.2 153.6 L28.1 151 L27.2 148.4 L26.4 145.9 L25.8 143.3 L25.6 140.8 L25.6 15.3Z" fill="url(#g)"/>
+<path clip-path="url(#c)" d="M150 40L100 150L40 130L40 230L230 230L230 40Z" fill="url(#s)" opacity="0.2"/>
+<path d="M79.3 128.0L115.2 163.8L176.6 97.2" fill="none" stroke="url(#t)" stroke-width="28.1" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>"""
+
+
+def desktop_quote(arg):
+    """One Exec= argument of a .desktop file, quoted the way the spec asks."""
+    quoted = '"' + re.sub(r'(["`$\\])', r"\\\1", arg) + '"'
+    return quoted.replace("\\", "\\\\").replace("%", "%%")  # then the string escapes of every value
+
+
+def write_menu_entry(script):
+    """Linux, without a package: an app menu entry that opens the settings."""
+    if MENU_ENTRY.exists() and MENU_MARKER not in MENU_ENTRY.read_text(errors="replace"):
+        return
+    MENU_ENTRY.parent.mkdir(parents=True, exist_ok=True)
+    MENU_ICON.parent.mkdir(parents=True, exist_ok=True)
+    MENU_ICON.write_text(ICON_SVG)
+    MENU_ENTRY.write_text(f"""[Desktop Entry]
+{MENU_MARKER}
+Type=Application
+Name=VirusTotal Quarantine
+Comment=Settings for checking downloads on VirusTotal
+Exec={desktop_quote(sys.executable)} {desktop_quote(str(script))} --settings
+Icon={MENU_ICON}
+Terminal=false
+Categories=System;Security;
+""")
+
+
 def remove_menu_entry():
-    """Older builds wrote a settings app entry; the tray menu replaced it."""
     with contextlib.suppress(OSError):
         if MENU_MARKER in MENU_ENTRY.read_text(errors="replace"):
             MENU_ENTRY.unlink()
+            MENU_ICON.unlink(missing_ok=True)
 
 
 def autostart_linux(script):
     if UNIT_FILE.exists() and UNIT_MARKER not in UNIT_FILE.read_text():
         sys.exit(f"{UNIT_FILE} exists and wasn't written by --install; leaving it alone.")
-    remove_menu_entry()
+    write_menu_entry(script)
     UNIT_FILE.parent.mkdir(parents=True, exist_ok=True)
     UNIT_FILE.write_text(f"""{UNIT_MARKER}
 [Unit]

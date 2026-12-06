@@ -109,6 +109,8 @@ def linux_files(tree, license_path):
     return {
         "usr/bin/vt-quarantine": (program, 0o755),
         "usr/lib/systemd/user/vt-quarantine.service": ((linux / "vt-quarantine.service").read_bytes(), 0o644),
+        "usr/share/applications/vt-quarantine.desktop": ((linux / "vt-quarantine.desktop").read_bytes(), 0o644),
+        "usr/share/icons/hicolor/scalable/apps/vt-quarantine.svg": ((linux / "vt-quarantine.svg").read_bytes(), 0o644),
         "usr/share/polkit-1/actions/io.github.arianarahimi.vt-quarantine.update.policy":
             ((linux / "vt-quarantine.policy").read_bytes(), 0o644),
         "usr/share/doc/vt-quarantine/README.md": ((tree / "README.md").read_bytes(), 0o644),
