@@ -13,6 +13,7 @@ distribution's packages instead and downloads nothing.
 """
 # Built from the parts in src/ by tools/bundle.py: change those, not this file.
 import argparse
+import base64
 import collections
 import configparser
 import contextlib

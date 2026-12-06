@@ -274,6 +274,9 @@ def start_service():
 
 
 MENU_ENTRY = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "applications" / "vt-quarantine.desktop"
+MENU_ICON = MENU_ENTRY.parent.parent / "icons" / "hicolor" / "32x32" / "apps" / "vt-quarantine.png"
+# The blue shield with a tick, the same 32x32 sprite as on the website (linux/vt-quarantine.png).
+ICON_PNG = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAZNJREFUWIXVletRhDAUhQ+OvVjALcA+LAALsIE0YAGhgK3AAuB/UseWcf0R8n5sEAQ9M0yc7KzftydwAf5iSDFDMtsVzPxbrKdsh5m1BogAu2Iy+07mQKlcADE8lEjXotRGyaHUAKZARgOazAoAGHO52op3Da2/AIic0yMQwiMJm5AYbWsQ0QoHAFFm1Y7A/aNd8HhfCFE8jqZA2kD8Ydh1uE1OIhEYShKnNiBEfi/sbkApcheIzm1AqRjy+bac10AKd9/Z2EAeO0Qku0Ay0+ivUuZ5ZhqZAclEigHJgFgvcB88EEhjJVpwIuXgZvUCawv9DfSmDt/ZQI9ECi834OH9EvKxRPuXy+76y0/B6P8cpvzjZVnwcXuNhlD57jfvgNojCADPj8ogbSTml8XtpXBkE/DuFVZ4TaL6moT07/JsGDXGsIcLCCHQgrcTPHrRHCDVcfY/ufEqAtsktsPbtUjmYv1B/My/Y3/taVrHcMjzvlEihR975q3IXOI8OEwL18Ft7Hi+BO5jZ/slcJdL4anEv883sc8ktjI0lxIAAAAASUVORK5CYII="
 MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."
 
 
@@ -288,13 +291,15 @@ def write_menu_entry(script):
     if MENU_ENTRY.exists() and MENU_MARKER not in MENU_ENTRY.read_text(errors="replace"):
         return
     MENU_ENTRY.parent.mkdir(parents=True, exist_ok=True)
+    MENU_ICON.parent.mkdir(parents=True, exist_ok=True)
+    MENU_ICON.write_bytes(base64.b64decode(ICON_PNG))
     MENU_ENTRY.write_text(f"""[Desktop Entry]
 {MENU_MARKER}
 Type=Application
 Name=VirusTotal Quarantine
 Comment=Settings for checking downloads on VirusTotal
 Exec={desktop_quote(sys.executable)} {desktop_quote(str(script))} --settings
-Icon=security-high
+Icon=vt-quarantine
 Terminal=false
 Categories=System;Security;
 """)
@@ -304,6 +309,7 @@ def remove_menu_entry():
     with contextlib.suppress(OSError):
         if MENU_MARKER in MENU_ENTRY.read_text(errors="replace"):
             MENU_ENTRY.unlink()
+            MENU_ICON.unlink()
 
 
 def autostart_linux(script):
