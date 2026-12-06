@@ -277,8 +277,12 @@ MENU_ENTRY = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") 
 MENU_ICON = MENU_ENTRY.parent.parent / "icons" / "hicolor" / "scalable" / "apps" / "vt-quarantine.svg"
 # The blue shield with a tick; the same drawing as linux/vt-quarantine.svg.
 ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64">
-<path d="M16 3C12 5.500 8 6.500 5 6.500V15C5 22 10 27 16 29.500C22 27 27 22 27 15V6.500C24 6.500 20 5.500 16 3Z" fill="#1f6feb"/>
-<path d="M10.500 16L14.500 20L21.500 12" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#33ccff"/><stop offset=".35" stop-color="#0099ff"/><stop offset=".7" stop-color="#3333cc"/><stop offset="1" stop-color="#000080"/></linearGradient></defs>
+<path d="M7 4Q16 2 27 6V14C27 20 23 25 16 30C9 25 5 20 5 14V6Q5 4 7 4Z" fill="#808080" opacity=".7" transform="translate(1.5 1)"/>
+<path d="M6 3Q15 1 25 5V13C25 19 21 24 15 29C9 24 5 19 5 13V5Q5 3 6 3Z" fill="url(#g)" stroke="#000060" stroke-width=".7" stroke-linejoin="round"/>
+<path d="M6.5 5V13C6.5 18 9.500 22 14 26" fill="none" stroke="#00ffff" stroke-width="1" stroke-linecap="round" opacity=".8"/>
+<path d="M9 14L13.500 18.500L21 9" fill="none" stroke="#c0c0c0" stroke-width="3.400" stroke-linecap="round" stroke-linejoin="round" transform="translate(.8 .8)"/>
+<path d="M9 14L13.500 18.500L21 9" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 """
 MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."
