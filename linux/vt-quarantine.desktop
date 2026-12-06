@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=VirusTotal Quarantine
-Comment=Start checking browser downloads on VirusTotal
+Comment=Scans, holds and locks downloaded files until provably safe
 Exec=vt-quarantine --settings
 Icon=vt-quarantine
 Terminal=false

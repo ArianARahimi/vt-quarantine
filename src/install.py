@@ -309,7 +309,7 @@ def write_menu_entry(script):
 {MENU_MARKER}
 Type=Application
 Name=VirusTotal Quarantine
-Comment=Start checking browser downloads on VirusTotal
+Comment=Scans, holds and locks downloaded files until provably safe
 Exec={desktop_quote(sys.executable)} {desktop_quote(str(script))} --settings
 Icon={MENU_ICON}
 Terminal=false

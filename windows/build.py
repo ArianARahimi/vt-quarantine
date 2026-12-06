@@ -217,7 +217,7 @@ def wxs(ver, icon, script, python, wheels):
   <Product Id="{{{uuid.uuid5(PRODUCT_NS, ver)}}}" Name="VirusTotal Quarantine" Language="1033"
            Version="{ver}" Manufacturer="vt-quarantine" UpgradeCode="{UPGRADE_CODE}">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser"
-             Description="VirusTotal Quarantine {ver}" Comments="Checks browser downloads with VirusTotal"/>
+             Description="VirusTotal Quarantine {ver}" Comments="Scans, holds and locks downloaded files until provably safe"/>
     <MajorUpgrade DowngradeErrorMessage="A newer version of VirusTotal Quarantine is already installed."/>
     <Media Id="1" Cabinet="vtq.cab" EmbedCab="yes"/>
     <Icon Id="vtq.ico" SourceFile={quoteattr(str(icon))}/>
@@ -265,7 +265,7 @@ def wxs(ver, icon, script, python, wheels):
       <Directory Id="ProgramMenuFolder">
         <!-- Opening the app from the Start menu shows its settings. -->
         <Component Id="Menu" Guid="{MENU_GUID}">
-          <Shortcut Id="MenuShortcut" Name="VirusTotal Quarantine" Description="Settings"
+          <Shortcut Id="MenuShortcut" Name="VirusTotal Quarantine" Description="Scans, holds and locks downloaded files until provably safe"
                     Target="[#Pythonw]" Arguments="&quot;[#Script]&quot; --settings"
                     WorkingDirectory="INSTALLDIR" Icon="vtq.ico"/>
           <RegistryValue Root="HKCU" Key="Software\\vt-quarantine" Name="MenuShortcut" Type="integer" Value="1" KeyPath="yes"/>

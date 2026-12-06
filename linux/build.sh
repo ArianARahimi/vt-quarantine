@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
 version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$root/vt-quarantine")
 release=1
-summary="Holds browser downloads in quarantine until VirusTotal has checked them"
+summary="Scans, holds and locks downloaded files until provably safe"
 url=https://github.com/ArianARahimi/vt-quarantine
 maintainer="Arian Rahimi <67279657+ArianARahimi@users.noreply.github.com>"
 dist=$root/dist
