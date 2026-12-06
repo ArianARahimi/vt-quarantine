@@ -617,6 +617,7 @@ class Quarantine:
                 if path in self.active or path in self.held:
                     continue
                 self.active.add(path)
+                self.flagged.discard(path)  # a new file at an old flagged path
             threading.Thread(target=self.handle, args=(path,), daemon=True).start()
         with self.lock:
             self.held = {p for p in self.held if p.exists()}

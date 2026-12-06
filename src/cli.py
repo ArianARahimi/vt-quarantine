@@ -322,10 +322,11 @@ def run():
         if quitting and quit_at is None:  # browsers first, so no new download lands in quarantine
             quit_at, paused = time.monotonic(), pause_browsers()
         if updater.restart.is_set() or quitting:
-            with q.lock:
-                idle = not q.active
             if quitting:
                 idle = quit_ready(q, quit_at)
+            else:
+                with q.lock:
+                    idle = not q.active
             if idle:  # never in the middle of checking a download
                 if quitting:
                     with q.lock:
