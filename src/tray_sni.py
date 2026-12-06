@@ -61,7 +61,7 @@ class SniTray(TrayBase):
 
     def __init__(self):
         super().__init__()
-        self.router = self.bus = None
+        self.router = None
         self.owners_logged = 0
         self.revision, self.items, self.clickable = 1, {0: ({}, [])}, set()
         self.hosts = {}  # who has fetched the menu: only they may click in it -> when they opened it (monotonic)
@@ -104,13 +104,14 @@ class SniTray(TrayBase):
             from jeepney.io.threading import DBusRouter, Proxy, open_dbus_connection
             self.router = DBusRouter(open_dbus_connection("SESSION"))
             self.name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
-            events = Queue(maxsize=256)
+            events, watcher = Queue(maxsize=256), Queue(maxsize=4)
             bus = Proxy(message_bus, self.router, timeout=10)
             changed = MatchRule(type="signal", sender="org.freedesktop.DBus", interface="org.freedesktop.DBus",
                                 member="NameOwnerChanged", path="/org/freedesktop/DBus")
+            changed.add_arg_condition(0, SNI_WATCHER)  # the bus sends only the watcher's changes
             bus.AddMatch(changed)
             self.bus = bus
-            self.filters = [self.router.filter(changed, queue=events),
+            self.filters = [self.router.filter(changed, queue=watcher),
                             self.router.filter(MatchRule(type="method_call"), queue=events)]
             if bus.RequestName(self.name, 0)[0] != 1:
                 raise OSError(f"could not own {self.name}")
@@ -119,6 +120,7 @@ class SniTray(TrayBase):
             log(f"no tray icon: {e}")
             self.ready.set()
             return
+        threading.Thread(target=self.watch, args=(watcher,), daemon=True).start()
         self.ready.set()
         while True:
             msg = events.get()
@@ -126,6 +128,14 @@ class SniTray(TrayBase):
                 self.handle(msg)
             except Exception as e:
                 log(f"tray: {e}")
+
+    def watch(self, changes):
+        """Register again whenever the watcher comes back. Its own queue: a flood of method calls
+        cannot push this signal out."""
+        while True:
+            _name, _old, new = changes.get().body
+            if new:
+                self.register()
 
     def register(self):
         """Tell the watcher we're here, if there is one; it tells us when one turns up."""
@@ -138,18 +148,8 @@ class SniTray(TrayBase):
             log(f"tray: no StatusNotifier host yet ({e})")
 
     def handle(self, msg):
-        from jeepney import HeaderFields, MessageType
+        from jeepney import HeaderFields
         fields = msg.header.fields
-        if msg.header.message_type == MessageType.signal:  # NameOwnerChanged
-            name, _old, new = msg.body
-            if not self.hosts and name != SNI_WATCHER:
-                return
-            if name == SNI_WATCHER:
-                if new:
-                    self.register()
-            elif not new:
-                self.hosts.pop(name, None)
-            return
         path, iface, member = fields.get(HeaderFields.path), fields.get(HeaderFields.interface), \
             fields.get(HeaderFields.member)
         if path not in (SNI_ITEM, SNI_MENU):
@@ -229,7 +229,11 @@ class SniTray(TrayBase):
         return new_error(msg, "org.freedesktop.DBus.Error.UnknownMethod")
 
     def add_host(self, sender):
-        """Remember a menu client; when full, make room by dropping one that never opened the menu."""
+        """Remember a menu client; when full, make room by dropping the ones that left the bus,
+        then one that never opened the menu."""
+        if len(self.hosts) >= MAX_HOSTS:
+            for host in [h for h in self.hosts if not self.has_owner(h)]:
+                del self.hosts[host]  # unique names are never reused
         if len(self.hosts) >= MAX_HOSTS:
             idle = next((h for h, opened in self.hosts.items() if not opened), None)
             if idle is None:
@@ -241,10 +245,14 @@ class SniTray(TrayBase):
             self.owners_logged += 1
             threading.Thread(target=self.log_owner, args=(sender,), daemon=True).start()
 
+    def has_owner(self, name):
+        try:
+            return self.bus.NameHasOwner(name)[0]
+        except Exception:
+            return True
+
     def log_owner(self, sender):
         """Log whose process a menu client is next to the watcher's (only logged: hosts differ)."""
-        if self.bus is None:
-            return
         with contextlib.suppress(Exception):
             pids = [self.bus.GetConnectionUnixProcessID(n)[0] for n in (sender, SNI_WATCHER)]
             log(f"tray: menu client {sender} is pid {pids[0]}, the watcher pid {pids[1]}")
@@ -266,8 +274,9 @@ class SniTray(TrayBase):
                 threading.Thread(target=self.act, args=(ident,), daemon=True).start()
             elif age > MENU_TRUST:
                 log(f"tray: ignored a click on {ident}: the menu was not opened by {sender} in the last {MENU_TRUST} s")
-            elif ident == 25 and upload_documents():  # switching off needs no confirmation
-                threading.Thread(target=self.act, args=(ident,), daemon=True).start()
+            elif ident == 25 and upload_documents():  # switching off needs no confirmation, and is done here
+                set_upload_documents(False)  # so a burst of clicks cannot each find it off and ask
+                threading.Thread(target=self.menu_changed, daemon=True).start()
             elif self.take_confirm(now):
                 threading.Thread(target=self.guarded, args=(ident,), daemon=True).start()
 
