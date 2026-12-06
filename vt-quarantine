@@ -41,7 +41,7 @@ import zipfile
 from pathlib import Path
 from queue import Queue
 
-VERSION = "2.10.0"
+VERSION = "2.10.1"
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 # Full paths: Windows looks for a bare program name in the current folder first.
@@ -5364,12 +5364,19 @@ def start_if_stopped():
     """Windows: nothing restarts the program after a crash or a sign-in where it didn't
     start, so opening it from the Start menu does, and puts back a lost autostart entry.
     True if it had to be started."""
-    if not WINDOWS or not INSTALLED_SCRIPT.exists():
+    linux = not (WINDOWS or MACOS)
+    if not (WINDOWS and INSTALLED_SCRIPT.exists() or linux):
         return False
     lock = acquire_lock()
     if not lock:
         return False  # running
     lock.close()
+    if linux:  # after Quit in the tray: the user service starts it again, tray icon included
+        if unit_state() is None:
+            return False
+        systemctl("start", "vt-quarantine.service", check=False, timeout=15)
+        log("wasn't running: started from the settings")
+        return True
     ensure_run_key()
     start_detached([str(gui_python()), str(INSTALLED_SCRIPT)])
     log("wasn't running: started from the settings")
@@ -5703,6 +5710,7 @@ WATCH_TEXT = {
     "off": "left alone (only the quarantine folder is checked)",
 }
 KEY_SAVED = threading.Event()  # a key was saved, or Quit chosen: wait_for_key looks again at once
+LINUX_TRAY_IS_SETTINGS = True
 tray = None  # the tray icon (Windows, or a StatusNotifier host on Linux), set in run()
 
 
@@ -5713,6 +5721,8 @@ def settings():
     started = start_if_stopped()
     if WINDOWS and show_tray_menu(wait=15 if started else 3):
         return 0
+    if LINUX_TRAY_IS_SETTINGS and not (WINDOWS or MACOS):
+        return 0  # Linux: the tray icon is the settings; no blocking dialog
     install_requirements()
     dialogs = make_notifier()
     mode = watch_mode()
@@ -6304,6 +6314,8 @@ class SniTray(TrayBase):
             if parent not in self.items:
                 return new_error(msg, "org.freedesktop.DBus.Error.InvalidArgs")
             return new_method_return(msg, "u(ia{sv}av)", (self.revision, layout_node(self.items, parent, depth)))
+        if member in ("GetGroupProperties", "GetProperty"):
+            self.refresh()  # marks always show the saved state, never a stale layout
         if member == "GetGroupProperties":
             wanted = body[0] or list(self.items)
             return new_method_return(msg, "a(ia{sv})", ([(i, self.items[i][0]) for i in wanted if i in self.items],))
@@ -6347,6 +6359,10 @@ class SniTray(TrayBase):
         self.emit("NewToolTip")
 
     def menu_changed(self):
+        self.refresh()
+        # Resend every item's properties (the ticks): the host may have toggled a clicked item itself.
+        shown = [(i, props) for i, (props, _kids) in self.items.items() if i]
+        self.emit("ItemsPropertiesUpdated", "a(ia{sv})a(ias)", (shown, []), SNI_MENU, MENU_IFACE)
         self.revision += 1
         self.emit("LayoutUpdated", "ui", (self.revision, 0), SNI_MENU, MENU_IFACE)
 

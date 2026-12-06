@@ -577,12 +577,19 @@ def start_if_stopped():
     """Windows: nothing restarts the program after a crash or a sign-in where it didn't
     start, so opening it from the Start menu does, and puts back a lost autostart entry.
     True if it had to be started."""
-    if not WINDOWS or not INSTALLED_SCRIPT.exists():
+    linux = not (WINDOWS or MACOS)
+    if not (WINDOWS and INSTALLED_SCRIPT.exists() or linux):
         return False
     lock = acquire_lock()
     if not lock:
         return False  # running
     lock.close()
+    if linux:  # after Quit in the tray: the user service starts it again, tray icon included
+        if unit_state() is None:
+            return False
+        systemctl("start", "vt-quarantine.service", check=False, timeout=15)
+        log("wasn't running: started from the settings")
+        return True
     ensure_run_key()
     start_detached([str(gui_python()), str(INSTALLED_SCRIPT)])
     log("wasn't running: started from the settings")

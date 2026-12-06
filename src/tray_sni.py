@@ -193,6 +193,8 @@ class SniTray(TrayBase):
             if parent not in self.items:
                 return new_error(msg, "org.freedesktop.DBus.Error.InvalidArgs")
             return new_method_return(msg, "u(ia{sv}av)", (self.revision, layout_node(self.items, parent, depth)))
+        if member in ("GetGroupProperties", "GetProperty"):
+            self.refresh()  # marks always show the saved state, never a stale layout
         if member == "GetGroupProperties":
             wanted = body[0] or list(self.items)
             return new_method_return(msg, "a(ia{sv})", ([(i, self.items[i][0]) for i in wanted if i in self.items],))
@@ -236,5 +238,9 @@ class SniTray(TrayBase):
         self.emit("NewToolTip")
 
     def menu_changed(self):
+        self.refresh()
+        # Resend every item's properties (the ticks): the host may have toggled a clicked item itself.
+        shown = [(i, props) for i, (props, _kids) in self.items.items() if i]
+        self.emit("ItemsPropertiesUpdated", "a(ia{sv})a(ias)", (shown, []), SNI_MENU, MENU_IFACE)
         self.revision += 1
         self.emit("LayoutUpdated", "ui", (self.revision, 0), SNI_MENU, MENU_IFACE)
