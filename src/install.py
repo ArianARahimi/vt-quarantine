@@ -274,7 +274,30 @@ def start_service():
 
 
 MENU_ENTRY = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "applications" / "vt-quarantine.desktop"
-MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."  # on entries of older versions
+MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."
+
+
+def desktop_quote(arg):
+    """One Exec= argument of a .desktop file, quoted the way the spec asks."""
+    quoted = '"' + re.sub(r'(["`$\\])', r"\\\1", arg) + '"'
+    return quoted.replace("\\", "\\\\").replace("%", "%%")  # then the string escapes of every value
+
+
+def write_menu_entry(script):
+    """Linux, without a package: an app menu entry that opens the settings."""
+    if MENU_ENTRY.exists() and MENU_MARKER not in MENU_ENTRY.read_text(errors="replace"):
+        return
+    MENU_ENTRY.parent.mkdir(parents=True, exist_ok=True)
+    MENU_ENTRY.write_text(f"""[Desktop Entry]
+{MENU_MARKER}
+Type=Application
+Name=VirusTotal Quarantine
+Comment=Settings for checking downloads on VirusTotal
+Exec={desktop_quote(sys.executable)} {desktop_quote(str(script))} --settings
+Icon=security-high
+Terminal=false
+Categories=System;Security;
+""")
 
 
 def remove_menu_entry():
@@ -286,7 +309,7 @@ def remove_menu_entry():
 def autostart_linux(script):
     if UNIT_FILE.exists() and UNIT_MARKER not in UNIT_FILE.read_text():
         sys.exit(f"{UNIT_FILE} exists and wasn't written by --install; leaving it alone.")
-    remove_menu_entry()  # older versions added an app entry; the tray menu is the settings
+    write_menu_entry(script)
     UNIT_FILE.parent.mkdir(parents=True, exist_ok=True)
     UNIT_FILE.write_text(f"""{UNIT_MARKER}
 [Unit]
@@ -315,7 +338,7 @@ def autostart_linux_packaged():
         systemctl("disable", "vt-quarantine.service", check=False)
         UNIT_FILE.unlink()
         INSTALLED_SCRIPT.unlink(missing_ok=True)
-    remove_menu_entry()  # an entry from an older --install
+    remove_menu_entry()  # the package brings its own
     return start_service()
 
 
