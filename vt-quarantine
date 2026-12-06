@@ -5068,30 +5068,8 @@ MENU_ENTRY = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") 
 MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."
 
 
-def desktop_quote(arg):
-    """One Exec= argument of a .desktop file, quoted the way the spec asks."""
-    quoted = '"' + re.sub(r'(["`$\\])', r"\\\1", arg) + '"'
-    return quoted.replace("\\", "\\\\").replace("%", "%%")  # then the string escapes of every value
-
-
-def write_menu_entry(script):
-    """Linux, without a package: an app menu entry that opens the settings."""
-    if MENU_ENTRY.exists() and MENU_MARKER not in MENU_ENTRY.read_text(errors="replace"):
-        return
-    MENU_ENTRY.parent.mkdir(parents=True, exist_ok=True)
-    MENU_ENTRY.write_text(f"""[Desktop Entry]
-{MENU_MARKER}
-Type=Application
-Name=VirusTotal Quarantine
-Comment=Settings for checking downloads on VirusTotal
-Exec={desktop_quote(sys.executable)} {desktop_quote(str(script))} --settings
-Icon=security-high
-Terminal=false
-Categories=System;Security;
-""")
-
-
 def remove_menu_entry():
+    """Older builds wrote a settings app entry; the tray menu replaced it."""
     with contextlib.suppress(OSError):
         if MENU_MARKER in MENU_ENTRY.read_text(errors="replace"):
             MENU_ENTRY.unlink()
@@ -5100,7 +5078,7 @@ def remove_menu_entry():
 def autostart_linux(script):
     if UNIT_FILE.exists() and UNIT_MARKER not in UNIT_FILE.read_text():
         sys.exit(f"{UNIT_FILE} exists and wasn't written by --install; leaving it alone.")
-    write_menu_entry(script)
+    remove_menu_entry()
     UNIT_FILE.parent.mkdir(parents=True, exist_ok=True)
     UNIT_FILE.write_text(f"""{UNIT_MARKER}
 [Unit]
