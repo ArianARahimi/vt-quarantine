@@ -12,6 +12,7 @@ MENU_SLACK = 0.4  # seconds: a click this soon after the menu opens is the tail 
 MENU_TRUST = 30  # seconds a menu stays open for Quit and Upload clicks
 GUARDED = (25, 50)  # Upload unknown documents, Quit: the clicks that ask for a confirmation
 MAX_CONFIRMS = 3  # confirmations asked per minute
+CONFIRM_WAIT = 120  # seconds a confirmation waits for an answer before it counts as no
 
 
 def menu_layout(rows):
@@ -60,7 +61,8 @@ class SniTray(TrayBase):
 
     def __init__(self):
         super().__init__()
-        self.router = None
+        self.router = self.bus = None
+        self.owners_logged = 0
         self.revision, self.items, self.clickable = 1, {0: ({}, [])}, set()
         self.hosts = {}  # who has fetched the menu: only they may click in it -> when they opened it (monotonic)
         self.confirms = collections.deque()  # when confirmations were last asked
@@ -85,7 +87,7 @@ class SniTray(TrayBase):
         if notifier is None:
             return False
         return notifier.notify(summary, html.escape(body) + "<br><br>", "critical", "dialog-warning",
-                               [("no", no), ("yes", yes)]) == "yes"
+                               [("no", no), ("yes", yes)], timeout=CONFIRM_WAIT) == "yes"
 
     def confirm_documents(self):
         return self.confirm("Upload unknown documents?", DOCUMENTS_WARNING, "No, keep it off", "Yes, upload them")
@@ -140,6 +142,8 @@ class SniTray(TrayBase):
         fields = msg.header.fields
         if msg.header.message_type == MessageType.signal:  # NameOwnerChanged
             name, _old, new = msg.body
+            if not self.hosts and name != SNI_WATCHER:
+                return
             if name == SNI_WATCHER:
                 if new:
                     self.register()
@@ -195,9 +199,8 @@ class SniTray(TrayBase):
     def menu_call(self, msg, member, body, sender):
         from jeepney import new_error, new_method_return
         if member == "GetLayout":
-            if sender is not None and sender not in self.hosts and len(self.hosts) < MAX_HOSTS:
-                self.hosts[sender] = 0.0
-                threading.Thread(target=self.log_owner, args=(sender,), daemon=True).start()
+            if sender is not None and sender not in self.hosts:
+                self.add_host(sender)
             self.refresh()
             parent, depth = body[0], body[1]
             if parent not in self.items:
@@ -225,8 +228,23 @@ class SniTray(TrayBase):
             return new_method_return(msg, "ai", ([],))
         return new_error(msg, "org.freedesktop.DBus.Error.UnknownMethod")
 
+    def add_host(self, sender):
+        """Remember a menu client; when full, make room by dropping one that never opened the menu."""
+        if len(self.hosts) >= MAX_HOSTS:
+            idle = next((h for h, opened in self.hosts.items() if not opened), None)
+            if idle is None:
+                log(f"tray: menu client {sender} not added: {MAX_HOSTS} programs already opened the menu")
+                return
+            del self.hosts[idle]
+        self.hosts[sender] = 0.0
+        if self.owners_logged < MAX_HOSTS:  # a connect and leave loop must not spawn a thread each time
+            self.owners_logged += 1
+            threading.Thread(target=self.log_owner, args=(sender,), daemon=True).start()
+
     def log_owner(self, sender):
         """Log whose process a menu client is next to the watcher's (only logged: hosts differ)."""
+        if self.bus is None:
+            return
         with contextlib.suppress(Exception):
             pids = [self.bus.GetConnectionUnixProcessID(n)[0] for n in (sender, SNI_WATCHER)]
             log(f"tray: menu client {sender} is pid {pids[0]}, the watcher pid {pids[1]}")
@@ -248,6 +266,8 @@ class SniTray(TrayBase):
                 threading.Thread(target=self.act, args=(ident,), daemon=True).start()
             elif age > MENU_TRUST:
                 log(f"tray: ignored a click on {ident}: the menu was not opened by {sender} in the last {MENU_TRUST} s")
+            elif ident == 25 and upload_documents():  # switching off needs no confirmation
+                threading.Thread(target=self.act, args=(ident,), daemon=True).start()
             elif self.take_confirm(now):
                 threading.Thread(target=self.guarded, args=(ident,), daemon=True).start()
 

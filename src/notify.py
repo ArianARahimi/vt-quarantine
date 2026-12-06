@@ -44,9 +44,9 @@ class Notifier:
     an action key when a button is pressed, and with "" when it's dismissed.
     """
 
-    def notify(self, summary, body, urgency="normal", icon="security-medium", actions=(), expire=None):
-        """Show a notification; with actions, block until one is chosen and return its key
-        ("" if the notification was dismissed, None if it could not be shown)."""
+    def notify(self, summary, body, urgency="normal", icon="security-medium", actions=(), expire=None, timeout=None):
+        """Show a notification; with actions, block until one is chosen (or `timeout` seconds pass,
+        then it is closed) and return its key ("" if dismissed or unanswered, None if it could not be shown)."""
         done = threading.Event()
         choice = []
 
@@ -60,7 +60,10 @@ class Notifier:
             return None
         if not actions:
             return ""
-        done.wait()
+        if not done.wait(timeout):
+            log(f"notification {summary!r} was not answered in {timeout} s")
+            self.close(handle)
+            return ""
         self.forget(handle)
         return choice[0]
 
