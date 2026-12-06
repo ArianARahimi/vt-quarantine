@@ -203,8 +203,11 @@ def offer_key_window(saved):
 QUIT_WAIT_SECONDS = 120  # after a quit, downloads already on their way into quarantine get this long
 
 
-def quit_ready(idle, since):
-    """After a quit: downloads still being written into quarantine are checked too, for a while."""
+def quit_ready(q, since):
+    """After a quit: downloads still being written into quarantine are checked too, for a while.
+    A flagged file waiting on the user stays locked anyway, so it does not hold the exit."""
+    with q.lock:
+        idle = not (q.active - q.flagged)
     return (idle and not partial_nearby(QUARANTINE)) or time.monotonic() > since + QUIT_WAIT_SECONDS
 
 
@@ -319,10 +322,11 @@ def run():
         if quitting and quit_at is None:  # browsers first, so no new download lands in quarantine
             quit_at, paused = time.monotonic(), pause_browsers()
         if updater.restart.is_set() or quitting:
-            with q.lock:
-                idle = not q.active
             if quitting:
-                idle = quit_ready(idle, quit_at)
+                idle = quit_ready(q, quit_at)
+            else:
+                with q.lock:
+                    idle = not q.active
             if idle:  # never in the middle of checking a download
                 if quitting:
                     with q.lock:

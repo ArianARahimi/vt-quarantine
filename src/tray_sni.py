@@ -9,6 +9,11 @@ SNI_WATCHER = "org.kde.StatusNotifierWatcher"
 SNI_ICON = "security-high"
 MAX_HOSTS = 16  # programs allowed to have asked for the menu
 MENU_SLACK = 0.4  # seconds: a click this soon after the menu opens is the tail of the click that opened it
+PRUNE_EVERY = 5  # seconds between scans for hosts that left the bus (each is a blocking call)
+MENU_TRUST = 30  # seconds a menu stays open for Quit and Upload clicks
+GUARDED = (25, 50)  # Upload unknown documents, Quit: the clicks that ask for a confirmation
+MAX_CONFIRMS = 3  # confirmations asked per minute
+CONFIRM_WAIT = 120  # seconds a confirmation waits for an answer before it counts as no
 
 
 def menu_layout(rows):
@@ -58,9 +63,13 @@ class SniTray(TrayBase):
     def __init__(self):
         super().__init__()
         self.router = None
+        self.owners_logged = 0
+        self.pruned_at = self.uploads_off_at = float("-inf")
         self.revision, self.items, self.clickable = 1, {0: ({}, [])}, set()
-        self.hosts = set()  # who has fetched the menu: only they may click in it
-        self.opened_at = 0.0  # when the menu last opened (monotonic)
+        self.hosts = {}  # who has fetched the menu: only they may click in it -> when they opened it (monotonic)
+        self.confirms = collections.deque()  # when confirmations were last asked
+        self.confirming = False
+        self.lock = threading.Lock()
         self.ready = threading.Event()
 
     def start(self):
@@ -80,7 +89,7 @@ class SniTray(TrayBase):
         if notifier is None:
             return False
         return notifier.notify(summary, html.escape(body) + "<br><br>", "critical", "dialog-warning",
-                               [("no", no), ("yes", yes)]) == "yes"
+                               [("no", no), ("yes", yes)], timeout=CONFIRM_WAIT) == "yes"
 
     def confirm_documents(self):
         return self.confirm("Upload unknown documents?", DOCUMENTS_WARNING, "No, keep it off", "Yes, upload them")
@@ -97,13 +106,14 @@ class SniTray(TrayBase):
             from jeepney.io.threading import DBusRouter, Proxy, open_dbus_connection
             self.router = DBusRouter(open_dbus_connection("SESSION"))
             self.name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
-            events = Queue(maxsize=256)
+            events, watcher = Queue(maxsize=256), Queue(maxsize=4)
             bus = Proxy(message_bus, self.router, timeout=10)
             changed = MatchRule(type="signal", sender="org.freedesktop.DBus", interface="org.freedesktop.DBus",
                                 member="NameOwnerChanged", path="/org/freedesktop/DBus")
-            changed.add_arg_condition(0, SNI_WATCHER)
+            changed.add_arg_condition(0, SNI_WATCHER)  # the bus sends only the watcher's changes
             bus.AddMatch(changed)
-            self.filters = [self.router.filter(changed, queue=events),
+            self.bus = bus
+            self.filters = [self.router.filter(changed, queue=watcher),
                             self.router.filter(MatchRule(type="method_call"), queue=events)]
             if bus.RequestName(self.name, 0)[0] != 1:
                 raise OSError(f"could not own {self.name}")
@@ -112,6 +122,7 @@ class SniTray(TrayBase):
             log(f"no tray icon: {e}")
             self.ready.set()
             return
+        threading.Thread(target=self.watch, args=(watcher,), daemon=True).start()
         self.ready.set()
         while True:
             msg = events.get()
@@ -119,6 +130,19 @@ class SniTray(TrayBase):
                 self.handle(msg)
             except Exception as e:
                 log(f"tray: {e}")
+
+    def watch(self, changes):
+        """Register again whenever the watcher comes back. Its own queue: a flood of method calls
+        cannot push this signal out."""
+        while True:
+            msg = changes.get()
+            try:
+                _name, _old, new = msg.body
+            except (ValueError, TypeError, AttributeError):
+                log("tray: ignored a malformed watcher name change")
+                continue
+            if new:
+                self.register()
 
     def register(self):
         """Tell the watcher we're here, if there is one; it tells us when one turns up."""
@@ -131,12 +155,8 @@ class SniTray(TrayBase):
             log(f"tray: no StatusNotifier host yet ({e})")
 
     def handle(self, msg):
-        from jeepney import HeaderFields, MessageType
+        from jeepney import HeaderFields
         fields = msg.header.fields
-        if msg.header.message_type == MessageType.signal:  # NameOwnerChanged for the watcher
-            if msg.body[2]:
-                self.register()
-            return
         path, iface, member = fields.get(HeaderFields.path), fields.get(HeaderFields.interface), \
             fields.get(HeaderFields.member)
         if path not in (SNI_ITEM, SNI_MENU):
@@ -186,8 +206,8 @@ class SniTray(TrayBase):
     def menu_call(self, msg, member, body, sender):
         from jeepney import new_error, new_method_return
         if member == "GetLayout":
-            if sender is not None and (sender in self.hosts or len(self.hosts) < MAX_HOSTS):
-                self.hosts.add(sender)
+            if sender is not None and sender not in self.hosts:
+                self.add_host(sender)
             self.refresh()
             parent, depth = body[0], body[1]
             if parent not in self.items:
@@ -215,16 +235,80 @@ class SniTray(TrayBase):
             return new_method_return(msg, "ai", ([],))
         return new_error(msg, "org.freedesktop.DBus.Error.UnknownMethod")
 
+    def add_host(self, sender):
+        """Remember a menu client; when full, make room by dropping the ones that left the bus,
+        then one that never opened the menu."""
+        now = time.monotonic()
+        if len(self.hosts) >= MAX_HOSTS and now - self.pruned_at >= PRUNE_EVERY:
+            self.pruned_at = now
+            for host in [h for h in self.hosts if not self.has_owner(h)]:
+                del self.hosts[host]  # unique names are never reused
+        if len(self.hosts) >= MAX_HOSTS:
+            idle = next((h for h, opened in self.hosts.items() if not opened), None)
+            if idle is None:
+                log(f"tray: menu client {sender} not added: {MAX_HOSTS} programs already opened the menu")
+                return
+            del self.hosts[idle]
+        self.hosts[sender] = 0.0
+        if self.owners_logged < MAX_HOSTS:  # a connect and leave loop must not spawn a thread each time
+            self.owners_logged += 1
+            threading.Thread(target=self.log_owner, args=(sender,), daemon=True).start()
+
+    def has_owner(self, name):
+        try:
+            return self.bus.NameHasOwner(name)[0]
+        except Exception:
+            return True
+
+    def log_owner(self, sender):
+        """Log whose process a menu client is next to the watcher's (only logged: hosts differ)."""
+        with contextlib.suppress(Exception):
+            pids = [self.bus.GetConnectionUnixProcessID(n)[0] for n in (sender, SNI_WATCHER)]
+            log(f"tray: menu client {sender} is pid {pids[0]}, the watcher pid {pids[1]}")
+
     def click(self, sender, ident, kind):
         """A click, if a program that fetched the menu made it on one of its real choices, and
-        not straight after the menu opened (the menu opens under the pointer)."""
+        not straight after that program opened the menu (it opens under the pointer). Quit and
+        Upload also need that program to have opened the menu lately, and are rationed."""
+        if sender not in self.hosts:
+            return
+        now = time.monotonic()
         if ident == 0 and kind == "opened":
-            self.opened_at = time.monotonic()
-        elif kind == "clicked" and sender in self.hosts and ident in self.clickable:
-            if time.monotonic() - self.opened_at < MENU_SLACK:
-                log(f"tray: ignored a click {time.monotonic() - self.opened_at:.2f} s after the menu opened")
-                return
-            threading.Thread(target=self.act, args=(ident,), daemon=True).start()
+            self.hosts[sender] = now
+        elif kind == "clicked" and ident in self.clickable:
+            age = now - self.hosts[sender]
+            if age < MENU_SLACK:
+                log(f"tray: ignored a click {age:.2f} s after the menu opened")
+            elif ident not in GUARDED:
+                threading.Thread(target=self.act, args=(ident,), daemon=True).start()
+            elif age > MENU_TRUST:
+                log(f"tray: ignored a click on {ident}: the menu was not opened by {sender} in the last {MENU_TRUST} s")
+            elif ident == 25 and now - self.uploads_off_at < MENU_SLACK:  # the rest of a burst, not a new choice
+                log("tray: ignored a repeat click on 25 right after switching uploads off")
+            elif ident == 25 and upload_documents():  # switching off needs no confirmation, and is done here
+                set_upload_documents(False)  # so a burst of clicks cannot each find it off and ask
+                self.uploads_off_at = time.monotonic()
+                threading.Thread(target=self.menu_changed, daemon=True).start()
+            elif self.take_confirm(now):
+                threading.Thread(target=self.guarded, args=(ident,), daemon=True).start()
+
+    def take_confirm(self, now):
+        """Room for one more confirmation: none pending, and fewer than MAX_CONFIRMS in the last minute."""
+        with self.lock:
+            while self.confirms and now - self.confirms[0] > 60:
+                self.confirms.popleft()
+            if self.confirming or len(self.confirms) >= MAX_CONFIRMS:
+                log("tray: refused a click: too many confirmations asked")
+                return False
+            self.confirming = True
+            self.confirms.append(now)
+            return True
+
+    def guarded(self, ident):
+        try:
+            self.act(ident)
+        finally:
+            self.confirming = False
 
     # -- signals to the host
 

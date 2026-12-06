@@ -808,8 +808,11 @@ def uninstall(keep_data=False, stop=True):
         # so nothing seems lost.
         set_hidden(QUARANTINE, False)
     print("Deleted your API key, settings and log.")
-    if QUARANTINE.is_dir() and any(QUARANTINE.iterdir()):
-        print(f"Files still in quarantine are unlocked and left in place: {QUARANTINE}")
+    files = sorted(e.name for e in QUARANTINE.iterdir()) if QUARANTINE.is_dir() else []
+    if files:
+        print(f"Files still in quarantine (flagged, unanswered or unchecked) are unlocked and left in place: {QUARANTINE}")
+        print("\n".join("  " + "".join(c if c.isprintable() else repr(c)[1:-1] for c in name.encode("utf-8", "backslashreplace").decode())
+                        for name in files))
 
 
 MAINTENANCE_TEXT = f"{APP} is already installed.\n\nRepair puts back any program files that went missing. Uninstall removes it and puts your browsers back."
