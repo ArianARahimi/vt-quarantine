@@ -299,7 +299,7 @@ def desktop_quote(arg):
 
 
 def write_menu_entry(script):
-    """Linux, without a package: an app menu entry that opens the settings."""
+    """Linux, without a package: an app menu entry that starts the app if it isn't running."""
     if MENU_ENTRY.exists() and MENU_MARKER not in MENU_ENTRY.read_text(errors="replace"):
         return
     MENU_ENTRY.parent.mkdir(parents=True, exist_ok=True)
@@ -309,10 +309,11 @@ def write_menu_entry(script):
 {MENU_MARKER}
 Type=Application
 Name=VirusTotal Quarantine
-Comment=Settings for checking downloads on VirusTotal
+Comment=Start checking browser downloads on VirusTotal
 Exec={desktop_quote(sys.executable)} {desktop_quote(str(script))} --settings
 Icon={MENU_ICON}
 Terminal=false
+StartupNotify=false
 Categories=System;Security;
 """)
 
