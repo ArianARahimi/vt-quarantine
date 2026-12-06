@@ -9,6 +9,7 @@ SNI_WATCHER = "org.kde.StatusNotifierWatcher"
 SNI_ICON = "security-high"
 MAX_HOSTS = 16  # programs allowed to have asked for the menu
 MENU_SLACK = 0.4  # seconds: a click this soon after the menu opens is the tail of the click that opened it
+PRUNE_EVERY = 5  # seconds between scans for hosts that left the bus (each is a blocking call)
 MENU_TRUST = 30  # seconds a menu stays open for Quit and Upload clicks
 GUARDED = (25, 50)  # Upload unknown documents, Quit: the clicks that ask for a confirmation
 MAX_CONFIRMS = 3  # confirmations asked per minute
@@ -63,6 +64,7 @@ class SniTray(TrayBase):
         super().__init__()
         self.router = None
         self.owners_logged = 0
+        self.pruned_at = self.uploads_off_at = float("-inf")
         self.revision, self.items, self.clickable = 1, {0: ({}, [])}, set()
         self.hosts = {}  # who has fetched the menu: only they may click in it -> when they opened it (monotonic)
         self.confirms = collections.deque()  # when confirmations were last asked
@@ -133,7 +135,12 @@ class SniTray(TrayBase):
         """Register again whenever the watcher comes back. Its own queue: a flood of method calls
         cannot push this signal out."""
         while True:
-            _name, _old, new = changes.get().body
+            msg = changes.get()
+            try:
+                _name, _old, new = msg.body
+            except (ValueError, TypeError, AttributeError):
+                log("tray: ignored a malformed watcher name change")
+                continue
             if new:
                 self.register()
 
@@ -231,7 +238,9 @@ class SniTray(TrayBase):
     def add_host(self, sender):
         """Remember a menu client; when full, make room by dropping the ones that left the bus,
         then one that never opened the menu."""
-        if len(self.hosts) >= MAX_HOSTS:
+        now = time.monotonic()
+        if len(self.hosts) >= MAX_HOSTS and now - self.pruned_at >= PRUNE_EVERY:
+            self.pruned_at = now
             for host in [h for h in self.hosts if not self.has_owner(h)]:
                 del self.hosts[host]  # unique names are never reused
         if len(self.hosts) >= MAX_HOSTS:
@@ -274,8 +283,11 @@ class SniTray(TrayBase):
                 threading.Thread(target=self.act, args=(ident,), daemon=True).start()
             elif age > MENU_TRUST:
                 log(f"tray: ignored a click on {ident}: the menu was not opened by {sender} in the last {MENU_TRUST} s")
+            elif ident == 25 and now - self.uploads_off_at < MENU_SLACK:  # the rest of a burst, not a new choice
+                log("tray: ignored a repeat click on 25 right after switching uploads off")
             elif ident == 25 and upload_documents():  # switching off needs no confirmation, and is done here
                 set_upload_documents(False)  # so a burst of clicks cannot each find it off and ask
+                self.uploads_off_at = time.monotonic()
                 threading.Thread(target=self.menu_changed, daemon=True).start()
             elif self.take_confirm(now):
                 threading.Thread(target=self.guarded, args=(ident,), daemon=True).start()
