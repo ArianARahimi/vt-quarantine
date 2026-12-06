@@ -43,11 +43,37 @@ def launchctl_bootout():
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LAUNCH_AGENT_LABEL}"], capture_output=True)
 
 
+def linux_key_dialog():
+    """Linux: kdialog or zenity asks for the key, the input hidden. True if a key was
+    saved; False if cancelled or neither tool is installed."""
+    text = (f"{APP} needs your free VirusTotal API key to check your downloads.\n"
+            f"Get it at {KEY_PAGE_URL} (sign in or create a free account), then paste it here:")
+    for cmd in (["kdialog", "--title", f"{APP}: API key", "--password", text],
+                ["zenity", "--entry", "--hide-text", f"--title={APP}: API key", f"--text={text}"]):
+        if not shutil.which(cmd[0]):
+            continue
+        open_url(KEY_PAGE_URL)
+        while True:
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            if r.returncode:
+                return False
+            if key := parse_key(r.stdout):
+                save_key(key)
+                return True
+            cmd[-1] = "That isn't an API key (64 letters and numbers). Paste it again:"
+    return False
+
+
 def key_window():
-    """Windows and macOS: run the key window (on Windows without a console) and
-    wait for it; True if a key was saved, which is then picked up straight away."""
+    """Run the key window (on Windows without a console) and wait for it; True if a
+    key was saved, which is then picked up straight away."""
+    if not WINDOWS and not MACOS:
+        return linux_key_dialog()
     python = gui_python() if WINDOWS else Path(sys.executable)
     return subprocess.run([str(python), str(Path(__file__).resolve()), "--key-window"]).returncode == 0
+
+
+KEY_INVALID = "That doesn't look like a VirusTotal API key (64 hex characters)."
 
 
 def parse_key(text):
@@ -56,12 +82,22 @@ def parse_key(text):
     return key if re.fullmatch(r"[0-9a-fA-F]{64}", key) else None
 
 
-def set_key():
+def set_key(given=""):
+    """Save the key given on the command line. With none (or one that isn't a key, said
+    so first) the key dialog opens; with no dialog available, a hidden prompt asks."""
+    if given and (key := parse_key(given)):
+        print(f"Saved in {save_key(key)}.")
+        return 0
+    if given:
+        print(KEY_INVALID, file=sys.stderr)
+    if WINDOWS or MACOS or shutil.which("kdialog") or shutil.which("zenity"):
+        return 0 if key_window() else 1
     import getpass
     key = parse_key(getpass.getpass(f"VirusTotal API key (from {KEY_PAGE_URL}, input hidden): "))
     if not key:
-        sys.exit("That doesn't look like a VirusTotal API key (64 hex characters).")
+        sys.exit(KEY_INVALID)
     print(f"Saved in {save_key(key)}.")
+    return 0
 
 
 MAC_KEY_DIALOG = """on run argv

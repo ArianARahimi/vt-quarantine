@@ -123,7 +123,7 @@ def scan(targets, as_json=False):
         print("The API key is in a locked password store: unlock it and try again.", file=scan_out)
         return SCAN_CODES["no_verdict"]
     if not api_key:
-        print("No VirusTotal API key: save one with vt-quarantine --set-key first.", file=scan_out)
+        print("No VirusTotal API key: save one with vt-quarantine --set-key (or -K) first.", file=scan_out)
         return SCAN_CODES["no_verdict"]
     log = scan_log  # progress (uploading, rate limit) under the file it's about
     results = []
@@ -146,7 +146,7 @@ def scan(targets, as_json=False):
 
 def wait_for_key():
     """The API key, once there is one. Until then it's said to be missing (once a start):
-    on Windows and macOS with the key window, by itself at every start (a notification
+    with the key window (Windows, macOS, Linux with kdialog or zenity), by itself at every start (a notification
     alone is easily missed), elsewhere with how to set it. A key saved any other way
     (--set-key, the key file) counts too. Once one arrives, a note says it's working."""
     saved = KEY_SAVED
@@ -163,13 +163,13 @@ def wait_for_key():
             if tray:
                 tray.set_status("Waiting for your API key", waiting_for_key=True)
             wait_for_free_screen("the API key warning")
-            if WINDOWS or MACOS:
+            if WINDOWS or MACOS or shutil.which("kdialog") or shutil.which("zenity"):
                 if key_window():
                     continue
                 prompt = offer_key_window(saved)
             else:
                 notifier.notify("No VirusTotal API key",
-                                f"Run “vt-quarantine --set-key” or put your key in {html.escape(str(KEY_FILE))}.\n"
+                                f"Run “vt-quarantine --set-key” (or -K) or put your key in {html.escape(str(KEY_FILE))}.\n"
                                 "Downloads stay quarantined until then.",
                                 "critical", "dialog-error")
         saved.wait(30)
@@ -371,7 +371,8 @@ def main():
                        help=argparse.SUPPRESS)  # macOS: opening Uninstall VirusTotal Quarantine
     group.add_argument("--maintenance", nargs="+", metavar="PRODUCT_CODE [PACKAGE]",
                        help=argparse.SUPPRESS)  # Windows: the .msi opened again, with the app installed
-    group.add_argument("-K", "--set-key", action="store_true", help="save your VirusTotal API key")
+    group.add_argument("-K", "--set-key", nargs="?", const="", metavar="KEY",
+                       help="save your VirusTotal API key (asks for it, hidden, if not given)")
     group.add_argument("--key-window", action="store_true",
                        help=argparse.SUPPRESS)  # Windows: the "Enter key" notification's window
     group.add_argument("-C", "--check", action="store_true",
@@ -420,8 +421,8 @@ def main():
         return uninstall(keep_data=args.keep_data)
     if args.maintenance:
         return maintenance(*args.maintenance) if len(args.maintenance) <= 2 else 1
-    if args.set_key:
-        return set_key()
+    if args.set_key is not None:
+        return set_key(args.set_key)
     if args.key_window:
         return 0 if (key_dialog() if WINDOWS else MACOS and mac_key_dialog()) else 1
     if args.check:
