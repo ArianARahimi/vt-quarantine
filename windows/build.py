@@ -51,12 +51,56 @@ def version():
     return m.group(1)
 
 
-# --- Icon: a shield with a tick, drawn here so no binary lives in the repo ----------
+# --- Icon: a shaded shield with a tick, drawn here so no binary lives in the repo ----------
 
 def segment_distance(px, py, ax, ay, bx, by):
     dx, dy = bx - ax, by - ay
     t = max(0, min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
     return ((px - ax - t * dx) ** 2 + (py - ay - t * dy) ** 2) ** 0.5
+
+
+def shield_half(v):
+    """Half width of the shield at height v: flat top, straight sides, then a curve into a point."""
+    return 0.40 if v < 0.55 else max(0.40 * (1 - ((v - 0.55) / 0.40) ** 1.6), 0)
+
+
+def ramp(u, v, x1, y1, x2, y2):
+    """Position 0..1 along the gradient from (x1, y1) to (x2, y2)."""
+    dx, dy = x2 - x1, y2 - y1
+    return max(0, min(1, ((u - x1) * dx + (v - y1) * dy) / (dx * dx + dy * dy)))
+
+
+def mix(c1, c2, t):
+    return tuple(a + (b - a) * t for a, b in zip(c1, c2))
+
+
+SHADOW = ((150, 40), (100, 150), (40, 130), (40, 230), (230, 230), (230, 40))  # in 256 units
+
+
+def in_polygon(x, y, poly):
+    inside = False
+    for (x1, y1), (x2, y2) in zip(poly, poly[1:] + poly[:1]):
+        if (y1 > y) != (y2 > y) and x < x1 + (y - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    return inside
+
+
+def shield_sample(u, v):
+    """Colour (r, g, b, a) at one point: shaded like the tray's shield (dark top, light bottom,
+    dark lip, soft diagonal shadow, tick lit from below). Same drawing as linux/vt-quarantine.svg."""
+    def inside(dv):
+        return 0.06 <= v - dv <= 0.95 and abs(u - 0.5) <= shield_half(v - dv)
+    body = inside(0)
+    if not body:
+        return (22, 59, 148, 1) if inside(0.03125) else (0, 0, 0, 0)  # the lip
+    r, g, b = mix((30, 79, 196), (79, 147, 247), ramp(u, v, 0.5, 0.0586, 0.484, 0.949))
+    if in_polygon(u * 256, v * 256, SHADOW):
+        k = 0.2 * (1 - ramp(u, v, 0.156, 0.078, 0.781, 0.703))
+        r, g, b = mix((r, g, b), (12, 42, 110), k)
+    if min(segment_distance(u, v, 0.31, 0.50, 0.45, 0.64),
+           segment_distance(u, v, 0.45, 0.64, 0.69, 0.38)) < 0.055:
+        r, g, b = mix((219, 233, 255), (255, 255, 255), ramp(u, v, 0, 0.645, 0, 0.371))
+    return (r, g, b, 1)
 
 
 def shield_rgba(size):
@@ -65,26 +109,15 @@ def shield_rgba(size):
     out = bytearray()
     for y in range(size):
         for x in range(size):
-            hit = tick = 0
+            r = g = b = a = 0
             for sy in range(s):
                 for sx in range(s):
-                    u = (x * s + sx + 0.5) / n
-                    v = (y * s + sy + 0.5) / n
-                    # Shield: flat top, straight sides, then curving into a point.
-                    half = 0.40 if v < 0.55 else 0.40 * (1 - ((v - 0.55) / 0.40) ** 1.6)
-                    inside = 0.06 <= v <= 0.95 and abs(u - 0.5) <= max(half, 0)
-                    hit += inside
-                    if inside:  # tick: two round-ended strokes
-                        tick += min(segment_distance(u, v, 0.31, 0.50, 0.45, 0.64),
-                                    segment_distance(u, v, 0.45, 0.64, 0.69, 0.38)) < 0.055
-            a = hit / (s * s)
-            t = tick / max(hit, 1)
-            # Blue that gets lighter towards the top, white tick.
-            r0, g0, b0 = (37 + 30 * (1 - y / size), 99 + 40 * (1 - y / size), 235)
-            r = round(r0 + (255 - r0) * t)
-            g = round(g0 + (255 - g0) * t)
-            b = round(b0 + (255 - b0) * t)
-            out += bytes((r, g, b, round(255 * a)))
+                    pr, pg, pb, pa = shield_sample((x * s + sx + 0.5) / n, (y * s + sy + 0.5) / n)
+                    r, g, b, a = r + pr * pa, g + pg * pa, b + pb * pa, a + pa
+            if a:
+                out += bytes((round(r / a), round(g / a), round(b / a), round(255 * a / (s * s))))
+            else:
+                out += bytes(4)
     return bytes(out)
 
 
