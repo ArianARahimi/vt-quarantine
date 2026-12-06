@@ -3,6 +3,6 @@ Type=Application
 Name=VirusTotal Quarantine
 Comment=Settings for checking downloads on VirusTotal
 Exec=vt-quarantine --settings
-Icon=security-high
+Icon=vt-quarantine
 Terminal=false
 Categories=System;Security;
