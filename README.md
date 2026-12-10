@@ -146,9 +146,12 @@ deleted. Files left in quarantine are unlocked, never deleted.
   the notification centre after a few seconds, where its buttons still work.
 - **The Linux tray icon needs a StatusNotifier host.** KDE Plasma has one; GNOME
   needs the AppIndicator extension, and without it there is no icon (the program
-  works the same, and `vt-quarantine --settings` still opens the settings). Tried on
+  works the same; change settings with the options in `vt-quarantine --help`). Tried on
   KDE Plasma, GNOME in Ubuntu 26.04 (extension on) and GNOME in Fedora 44 (extension
   off); other desktops and extension versions are untested.
+- **The Linux API key dialog has only run in unit tests.** It uses kdialog or
+  zenity, whichever is installed; neither has been seen on screen yet. Without
+  either, `vt-quarantine --set-key` asks in the terminal.
 - **Quit puts your browsers' download folders back, with limits.** An open
   Firefox-based browser switches when it restarts; an open Chromium-based browser
   can't be changed while it runs and keeps saving into the quarantine folder
