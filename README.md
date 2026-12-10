@@ -159,6 +159,10 @@ deleted. Files left in quarantine are unlocked, never deleted.
   by a system policy stays as it is. Quit was tried on KDE Plasma and Windows 11.
   The note that names flagged files left locked at Quit has only been run in unit
   tests, not seen on screen.
+- **A download folder locked by a browser policy is only read on Linux**
+  (`/etc/<browser>/policies/policies.json`, for Firefox-based browsers). On Windows
+  and macOS a policy that locks it can bring a false "no longer downloads into
+  quarantine" notice; answer Keep it.
 - **Opening a download from the browser while it's being checked fails.** It's
   locked for those seconds, so on Windows the browser's list of downloads shows
   "Windows cannot access the specified device, path, or file". Wait for the

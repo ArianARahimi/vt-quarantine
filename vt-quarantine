@@ -4126,9 +4126,28 @@ def firefox_browser(folder):
     return "Firefox"
 
 
+POLICY_ROOT = Path("/etc")  # Linux: /etc/<browser>/policies/policies.json
+
+
+def policy_download_dir(browser):
+    """Linux: the download folder a system policy locks for this browser, or None.
+    A locked value is never written to prefs.js, so it has to be read here."""
+    if WINDOWS or MACOS:
+        return None
+    try:
+        with open(POLICY_ROOT / browser.lower() / "policies" / "policies.json", "rb") as f:
+            policies = json.loads(f.read(1 << 20)).get("policies")
+        value = policies.get("DownloadDirectory")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value.replace("${home}", str(HOME)) if isinstance(value, str) and value else None
+
+
 def firefox_folder(folder):
-    """Where a profile saves downloads (None: quarantine). Open, its prefs.js is current;
-    closed, user.js decides again at the next start."""
+    """Where a profile saves downloads (None: quarantine). A system policy wins; open, its
+    prefs.js is current; closed, user.js decides again at the next start."""
+    if locked := policy_download_dir(firefox_browser(folder)):
+        return None if same_path(locked) else locked
     prefs = read_prefs(folder / "prefs.js")
     if not profile_in_use(folder):
         prefs.update(read_prefs(folder / "user.js"))
