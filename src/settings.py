@@ -9,19 +9,18 @@ WATCH_TEXT = {
     "off": "left alone (only the quarantine folder is checked)",
 }
 KEY_SAVED = threading.Event()  # a key was saved, or Quit chosen: wait_for_key looks again at once
-LINUX_TRAY_IS_SETTINGS = True
 tray = None  # the tray icon (Windows, or a StatusNotifier host on Linux), set in run()
 
 
 def settings():
     """The settings: opening the app again (Start menu, app menu, Launchpad). On Windows
-    that's the tray icon's menu; elsewhere a few notifications in a row."""
+    and Linux that's the tray icon's menu; on macOS a few notifications in a row."""
     setup_logging()
     started = start_if_stopped()
     if WINDOWS and show_tray_menu(wait=15 if started else 3):
         return 0
-    if LINUX_TRAY_IS_SETTINGS and not (WINDOWS or MACOS):
-        return 0  # Linux: the tray icon is the settings; no blocking dialog
+    if not (WINDOWS or MACOS):
+        return 0
     install_requirements()
     dialogs = make_notifier()
     mode = watch_mode()

@@ -43,25 +43,34 @@ def launchctl_bootout():
     subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}/{LAUNCH_AGENT_LABEL}"], capture_output=True)
 
 
+KEY_INVALID = "That doesn't look like a VirusTotal API key (64 hex characters)."
+
+
 def linux_key_dialog():
     """Linux: kdialog or zenity asks for the key, the input hidden. True if a key was
     saved; False if cancelled or neither tool is installed."""
     text = (f"{APP} needs your free VirusTotal API key to check your downloads.\n"
             f"Get it at {KEY_PAGE_URL} (sign in or create a free account), then paste it here:")
-    for cmd in (["kdialog", "--title", f"{APP}: API key", "--password", text],
-                ["zenity", "--entry", "--hide-text", f"--title={APP}: API key", f"--text={text}"]):
-        if not shutil.which(cmd[0]):
+    title = f"{APP}: API key"
+    for tool, command in (("kdialog", lambda t: ["kdialog", "--title", title, "--password", t]),
+                          ("zenity", lambda t: ["zenity", "--entry", "--hide-text", f"--title={title}", f"--text={t}"])):
+        if not shutil.which(tool):
             continue
         open_url(KEY_PAGE_URL)
         while True:
-            r = subprocess.run(cmd, capture_output=True, text=True)
+            r = subprocess.run(command(text), capture_output=True, text=True)
             if r.returncode:
                 return False
             if key := parse_key(r.stdout):
                 save_key(key)
                 return True
-            cmd[-1] = "That isn't an API key (64 letters and numbers). Paste it again:"
+            text = f"{KEY_INVALID} Paste it again:"
     return False
+
+
+def has_key_window():
+    """A key window can be shown: always on Windows and macOS, on Linux with kdialog or zenity."""
+    return WINDOWS or MACOS or bool(shutil.which("kdialog") or shutil.which("zenity"))
 
 
 def key_window():
@@ -71,9 +80,6 @@ def key_window():
         return linux_key_dialog()
     python = gui_python() if WINDOWS else Path(sys.executable)
     return subprocess.run([str(python), str(Path(__file__).resolve()), "--key-window"]).returncode == 0
-
-
-KEY_INVALID = "That doesn't look like a VirusTotal API key (64 hex characters)."
 
 
 def parse_key(text):
@@ -90,7 +96,7 @@ def set_key(given=""):
         return 0
     if given:
         print(KEY_INVALID, file=sys.stderr)
-    if WINDOWS or MACOS or shutil.which("kdialog") or shutil.which("zenity"):
+    if has_key_window():
         return 0 if key_window() else 1
     import getpass
     key = parse_key(getpass.getpass(f"VirusTotal API key (from {KEY_PAGE_URL}, input hidden): "))
@@ -866,8 +872,8 @@ def uninstall(keep_data=False, stop=True):
     files = sorted(e.name for e in QUARANTINE.iterdir()) if QUARANTINE.is_dir() else []
     if files:
         print(f"Files still in quarantine (flagged, unanswered or unchecked) are unlocked and left in place: {QUARANTINE}")
-        print("\n".join("  " + "".join(c if c.isprintable() else repr(c)[1:-1] for c in name.encode("utf-8", "backslashreplace").decode())
-                        for name in files))
+        # Control characters and undecodable bytes shown escaped, so a name can't rewrite the terminal.
+        print("\n".join("  " + "".join(c if c.isprintable() else repr(c)[1:-1] for c in name) for name in files))
 
 
 MAINTENANCE_TEXT = f"{APP} is already installed.\n\nRepair puts back any program files that went missing. Uninstall removes it and puts your browsers back."

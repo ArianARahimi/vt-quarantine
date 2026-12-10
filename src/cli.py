@@ -163,7 +163,7 @@ def wait_for_key():
             if tray:
                 tray.set_status("Waiting for your API key", waiting_for_key=True)
             wait_for_free_screen("the API key warning")
-            if WINDOWS or MACOS or shutil.which("kdialog") or shutil.which("zenity"):
+            if has_key_window():
                 if key_window():
                     continue
                 prompt = offer_key_window(saved)
@@ -394,7 +394,7 @@ def main():
                             "off (the default) or on")
     group.add_argument("--fullscreen-check", choices=[v for v, _ in FULLSCREEN_LABELS],
                        help="how often a note held back by a fullscreen window looks again: auto "
-                            "(the default: 5 s, slowing to 256 s), 5, 10, 30, 60 (seconds) or off "
+                            "(the default: 5 s, slowing to 256 s), 5, 10, 30, 60, 120 (seconds) or off "
                             "(notes never wait)")
     group.add_argument("--settings", action="store_true",
                        help="open the settings window (what opening the app again does)")
