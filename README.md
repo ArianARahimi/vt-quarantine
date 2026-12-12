@@ -142,6 +142,13 @@ deleted. Files left in quarantine are unlocked, never deleted.
   or for a Firefox-based browser's Save As, which writes the file in one go, by
   its download history. Private windows keep no history, so their Save As isn't
   caught, and neither is a download tool that writes straight to the final name.
+- **A download saved over a file of the same name is caught when the browser
+  replaces the file**, which is how it finishes downloads. One that rewrites the
+  old file in place looks like an edit and isn't taken in; whether a Firefox-based
+  Save As on Linux does that hasn't been tried. Shortcuts (.lnk, .url, .desktop,
+  .webloc) saved outside quarantine are taken in like any download; whether
+  dragging a link out of a browser marks the shortcut it makes as a download (it
+  would then be held) is untested. Both have only run in unit tests.
 - **Taking downloads in from other folders and the settings window are new.**
   The drift notice and quiet checks were clicked through in Windows 11 and macOS
   26 VMs with VirusTotal answers simulated; on Windows the drift notice goes to

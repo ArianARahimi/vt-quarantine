@@ -824,7 +824,6 @@ class Quarantine:
 # the internet through a browser (Windows, macOS), or what a browser has just finished
 # saving (Linux: its "name.part" or ".crdownload" file renamed to the final name).
 
-SHORTCUT_EXT = {".lnk", ".url", ".desktop", ".webloc"}  # made by installers; hold local paths
 CLOUD_PLACEHOLDER = 0x1000 | 0x40000 | 0x400000  # Windows: offline, recall on open / on data access
 WATCH_MODES = ("move", "check", "off")
 NO_FOLDER_WATCH = CONFIG_DIR / "no-folder-watch"  # the earlier way to turn it off
@@ -938,8 +937,8 @@ def forget_folders():
 
 
 def outside_name(name):
-    """Worth a look by its name: not hidden, not still downloading, not a shortcut."""
-    return not name.startswith(".") and is_candidate(name) and Path(name).suffix.lower() not in SHORTCUT_EXT
+    """Worth a look by its name: not hidden, not still downloading."""
+    return not name.startswith(".") and is_candidate(name)
 
 
 def outside_size(st):
@@ -948,6 +947,28 @@ def outside_size(st):
     if not stat.S_ISREG(st.st_mode) or getattr(st, "st_file_attributes", 0) & CLOUD_PLACEHOLDER:
         return -1
     return st.st_size
+
+
+def outside_record(entry, old=None):
+    """(size as outside_size gives it, mtime_ns, file id) of a listed file. A file saved
+    over another has a new id (inode, Windows file ID); one edited in place keeps it.
+    Costs nothing for a known file: the inode comes with the listing, and Windows reads
+    the ID only once size or time changed."""
+    if old is not None and old[0] != 0:  # (an empty placeholder is always looked at again)
+        if not WINDOWS and entry.inode() == old[2]:
+            return old
+        st = entry.stat(follow_symlinks=False)
+        if WINDOWS and (outside_size(st), st.st_mtime_ns) == old[:2]:
+            return old
+    else:
+        st = entry.stat(follow_symlinks=False)
+    file_id = os.stat(entry.path, follow_symlinks=False).st_ino if WINDOWS else st.st_ino
+    return outside_size(st), st.st_mtime_ns, file_id
+
+
+def same_file(old, new):
+    """Seen before and not saved over (an empty placeholder filled in counts as new)."""
+    return old is not None and old[0] != 0 and old[2] == new[2]
 
 
 def marked_download(path):
@@ -1111,9 +1132,10 @@ def firefox_saves(profile, since):
 class Outside:
     def __init__(self, q):
         self.q = q          # its questions and ours take turns on screen
-        self.seen = {}      # folder -> {name: size} at the last look
+        self.seen = {}      # folder -> {name: outside_record} at the last look
         self.queue = Queue()
         self.queued = set()
+        self.leftover = {}  # downloads found while the queue was full: offered again next look
         self.full_logged = False
         self.sources = {}   # browser settings file -> its time at the last look
         self.fresh = set()  # folders learned just now: a download already in them counts
@@ -1129,6 +1151,7 @@ class Outside:
     def scan(self):
         if watch_mode() == "off":
             self.seen.clear()  # turned on again, what was saved meanwhile isn't new
+            self.leftover.clear()
             if self.finished:
                 self.finished.read()
                 self.finished.take()
@@ -1161,31 +1184,30 @@ class Outside:
                 name = entry.name
                 if not outside_name(name):
                     continue
-                if before and before.get(name):  # seen before, not empty: not looked at again
-                    now[name] = before[name]
-                    continue
+                old = before.get(name) if before else None
                 try:
-                    st = entry.stat(follow_symlinks=False)
+                    now[name] = record = outside_record(entry, old)
                 except OSError:
                     continue
-                now[name] = size = outside_size(st)
-                if size <= 0:
+                # New, saved over a file of the same name, or an empty placeholder just
+                # filled in (Firefox makes one when a download starts and renames its .part
+                # over it at the end). A file that's edited in place isn't taken again.
+                if same_file(old, record) or record[0] <= 0:
                     continue
                 path = Path(entry.path)
-                # New, or an empty placeholder just filled in (Firefox makes one when a
-                # download starts and renames its .part over it at the end). A file
-                # that's edited later isn't taken again.
                 if before is not None and marked_download(path):
                     found.append(path)
-                elif first_look and time.time() - st.st_mtime < LEARN_WINDOW and marked_download(path):
+                elif first_look and time.time() - record[1] / 1e9 < LEARN_WINDOW and marked_download(path):
                     found.append(path)  # the Save As that taught us this folder
             seen[folder] = now
         self.seen = seen
+        leftover, self.leftover = self.leftover, {}
+        found = [p for p in leftover if p.parent in folders and os.path.lexists(p)] + found
         for path in dict.fromkeys(found):
             if just_released(path):
                 forget_released(path)
-            elif path not in self.queued:
-                self.enqueue(path)
+            elif path not in self.queued and not self.enqueue(path):
+                self.leftover[path] = None
 
     def browser_saved(self, folders):
         """Files written in one go that the browser's history calls downloads (its
@@ -1256,14 +1278,16 @@ class Outside:
                     self.fresh.add(Path(os.path.abspath(folder)))
 
     def enqueue(self, path):
+        """False if the queue is full."""
         if self.queue.qsize() >= OUTSIDE_QUEUE_MAX:
             if not self.full_logged:
-                log(f"too many new downloads in {path.parent} at once: not taking the rest")
+                log(f"too many new downloads in {path.parent} at once: the rest wait their turn")
                 self.full_logged = True
-            return
+            return False
         self.full_logged = False
         self.queued.add(path)
         self.queue.put(path)
+        return True
 
     def work(self):
         """Background: deal with queued downloads one at a time."""

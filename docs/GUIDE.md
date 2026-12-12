@@ -75,8 +75,9 @@ safe. Flagged ones get the usual questions.
 Only downloads count, never your own files: what Windows or macOS marks as
 downloaded by a browser, or, on Linux, a file a browser has just finished saving
 (its `.part` or `.crdownload` file renamed to the final name). Files that were
-there before vt-quarantine started, hidden files, shortcuts and Windows cloud
-files not yet on the computer are left alone.
+there before vt-quarantine started, hidden files and Windows cloud files not yet
+on the computer are left alone. A download saved over a file of the same name
+counts as new.
 
 On macOS, Desktop and Documents are only watched if you allow it in the
 settings (macOS asks for permission to read them); Downloads, Music, Pictures
