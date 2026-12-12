@@ -149,6 +149,10 @@ deleted. Files left in quarantine are unlocked, never deleted.
   .webloc) saved outside quarantine are taken in like any download; whether
   dragging a link out of a browser marks the shortcut it makes as a download (it
   would then be held) is untested. Both have only run in unit tests.
+- **Downloads in a subfolder of the quarantine folder** (a browser extension can
+  save into one) are taken up to the quarantine folder and checked; Save As into
+  the home folder or a USB stick's top level is learned like any folder. Both have
+  only run in unit tests on Linux, not with a real extension or on Windows and macOS.
 - **Taking downloads in from other folders and the settings window are new.**
   The drift notice and quiet checks were clicked through in Windows 11 and macOS
   26 VMs with VirusTotal answers simulated; on Windows the drift notice goes to

@@ -86,7 +86,8 @@ and Movies always are.
 Other folders are watched too once you save into them: the folder a browser
 last saved to with Save As (or a download folder you chose to keep) is learned
 and watched from then on, and you can add folders in the settings. At most 20
-such folders; never your home folder itself, the quarantine or system folders.
+such folders. Your home folder and a USB stick's top level count too; the
+quarantine and system folders never do.
 On Windows and macOS the download that taught it a new folder is taken in too;
 on Linux only the next one.
 

@@ -3,6 +3,9 @@
 
 # --- Notifications -------------------------------------------------------------
 
+BIDI_CONTROLS = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
 def strip_markup(text):
     """Plain text from the <b>-and-entities markup notification bodies are built with.
     Everything user-controlled was html.escape()d, so the only tags are our own."""
@@ -106,10 +109,12 @@ class Notifier:
         handle = self.try_show(summary, body, "normal", icon, actions, 0, on_event)
         return None if handle is FAILED else handle
 
-    def try_show(self, summary, *args):
-        """_show(), or FAILED (logged) if the notification couldn't be shown."""
+    def try_show(self, summary, body, *args):
+        """_show(), or FAILED (logged) if the notification couldn't be shown. Direction
+        marks are dropped: in a file name they make "fdp.exe" read as "exe.pdf"."""
+        summary, body = BIDI_CONTROLS.sub("", summary), BIDI_CONTROLS.sub("", body)
         try:
-            return self._show(summary, *args)
+            return self._show(summary, body, *args)
         except Exception as e:
             log(f"could not show notification {summary!r}: {e}")
             return FAILED

@@ -617,6 +617,9 @@ def _install_requirements():
 
 # --- Notifications -------------------------------------------------------------
 
+BIDI_CONTROLS = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+
+
 def strip_markup(text):
     """Plain text from the <b>-and-entities markup notification bodies are built with.
     Everything user-controlled was html.escape()d, so the only tags are our own."""
@@ -720,10 +723,12 @@ class Notifier:
         handle = self.try_show(summary, body, "normal", icon, actions, 0, on_event)
         return None if handle is FAILED else handle
 
-    def try_show(self, summary, *args):
-        """_show(), or FAILED (logged) if the notification couldn't be shown."""
+    def try_show(self, summary, body, *args):
+        """_show(), or FAILED (logged) if the notification couldn't be shown. Direction
+        marks are dropped: in a file name they make "fdp.exe" read as "exe.pdf"."""
+        summary, body = BIDI_CONTROLS.sub("", summary), BIDI_CONTROLS.sub("", body)
         try:
-            return self._show(summary, *args)
+            return self._show(summary, body, *args)
         except Exception as e:
             log(f"could not show notification {summary!r}: {e}")
             return FAILED
@@ -1852,6 +1857,48 @@ def set_origin(name, folder):
         os.replace(tmp, ORIGINS)
 
 
+def free_quarantine_name(name):
+    """A path in quarantine that no file has and no origin record holds."""
+    origins = read_origins()
+    dest = QUARANTINE / name
+    n = 1
+    while os.path.lexists(dest) or dest.name in origins:
+        dest = QUARANTINE / f"{Path(name).stem} ({n}){Path(name).suffix}"
+        n += 1
+    return dest
+
+
+def lift_nested(folder):
+    """Bring finished files in a subfolder of quarantine (a browser extension can
+    download into one) up to its top level, where they're checked like any other."""
+    for root, _, files in os.walk(folder):
+        root = Path(root)
+        if partial_nearby(root):  # still downloading here (Firefox's empty placeholder too)
+            continue
+        for name in files:
+            src = root / name
+            try:
+                st = os.lstat(src)
+            except OSError:
+                continue
+            if not is_candidate(name) or not stat.S_ISREG(st.st_mode) or not st.st_size:
+                continue
+            dest = free_quarantine_name(name)
+            try:
+                os.link(src, dest, follow_symlinks=False)  # never replaces a file
+            except OSError:  # no hard links here: a move to the free name, if still free
+                if not os.path.lexists(dest):
+                    with contextlib.suppress(OSError):
+                        os.rename(src, dest)
+                continue
+            try:
+                os.unlink(src)
+            except OSError:  # still open (Windows): tried again next look
+                dest.unlink(missing_ok=True)
+                continue
+            log(f"took {src.relative_to(QUARANTINE)} up to the quarantine folder")
+
+
 def release_dir(path):
     """Where a file goes out of quarantine: the folder it was taken from, if that's
     still one of the folders watched for it (a tampered record can't point anywhere
@@ -2239,6 +2286,9 @@ class Quarantine:
             log("the quarantine folder was deleted: making it again")
             make_quarantine()
         for entry in os.scandir(QUARANTINE):
+            if entry.is_dir(follow_symlinks=False):
+                lift_nested(Path(entry.path))  # checked from the top level on the next look
+                continue
             if not is_candidate(entry.name) or not entry.is_file(follow_symlinks=False):
                 continue
             path = Path(entry.path)
@@ -2477,7 +2527,7 @@ def watched_folders(any_mode=False):
     folders = [RELEASE_DIR, *desktop, *(user_dir(k) for k in kinds)]
     lists = read_watch_list()
     folders += [Path(f) for f in lists["added"] + lists["learned"]]
-    return [f for f in dict.fromkeys(folders) if f not in (QUARANTINE, HOME)]
+    return [f for f in dict.fromkeys(folders) if f != QUARANTINE]
 
 
 def read_watch_list():
@@ -2511,17 +2561,18 @@ def system_folders():
 
 
 def safe_folder(folder):
-    """A folder that may be watched: an existing folder that isn't the home folder,
-    a system folder, vt-quarantine's own or the quarantine folder, or inside one of
-    those. (A watched folder is where files may be put back.)"""
+    """A folder that may be watched (top level only): an existing folder that isn't the
+    system's root, a system folder, vt-quarantine's own or the quarantine folder, or
+    inside one of those. The home folder and other drives' roots (a USB stick) may be.
+    (A watched folder is where files may be put back.)"""
     try:
         folder = Path(os.path.abspath(folder))
         if not folder.is_dir():
             return False
     except (OSError, ValueError):
         return False
-    if folder == HOME or folder.parent == folder:  # the home folder, a drive's root
-        return False
+    if folder.parent == folder and (not WINDOWS or folder.drive.lower() == WINDOWS_DIR.drive.lower()):
+        return False  # / or C:\
     inside = [folder, *folder.parents]
     for blocked in (QUARANTINE, CONFIG_DIR, DATA_DIR, *system_folders()):
         if blocked in inside:
@@ -2535,7 +2586,7 @@ def add_folder(folder, learned=False):
     """Watch one more folder. Returns why not (a sentence), or None."""
     folder = Path(os.path.abspath(folder))
     if not safe_folder(folder):
-        return f"{folder} can't be watched (a system folder, the home folder itself or not a folder)."
+        return f"{folder} can't be watched (a system folder, the system's root or not a folder)."
     if folder in watched_folders(any_mode=True):
         return None
     data = read_watch_list()
@@ -2964,11 +3015,7 @@ class Outside:
         """Move a download into quarantine (locked there like any other), remembering
         the folder it was saved to: it goes back there once it's clean or marked safe."""
         make_quarantine()
-        dest = QUARANTINE / path.name
-        n = 1
-        while dest.exists() or dest.name in read_origins():
-            dest = QUARANTINE / f"{path.stem} ({n}){path.suffix}"
-            n += 1
+        dest = free_quarantine_name(path.name)
         set_origin(dest.name, path.parent)  # first: quarantine may pick the file up at once
         try:
             if WINDOWS:
