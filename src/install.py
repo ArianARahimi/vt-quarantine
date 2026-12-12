@@ -250,9 +250,7 @@ def copy_self():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     src = Path(__file__).resolve()
     if src != INSTALLED_SCRIPT.resolve():
-        tmp = INSTALLED_SCRIPT.with_name(INSTALLED_SCRIPT.name + ".new")
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, INSTALLED_SCRIPT)
+        save_file(INSTALLED_SCRIPT, src.read_bytes())
     return INSTALLED_SCRIPT
 
 
@@ -279,7 +277,7 @@ def start_service():
     return "journalctl --user -u vt-quarantine -f"
 
 
-MENU_ENTRY = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "applications" / "vt-quarantine.desktop"
+MENU_ENTRY = env_dir("XDG_DATA_HOME", HOME / ".local" / "share") / "applications" / "vt-quarantine.desktop"
 MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."
 
 
@@ -441,7 +439,7 @@ def in_applications(bundle):
     from a temporary copy)."""
     path = str(bundle)
     return "/AppTranslocation/" not in path and \
-        (path.startswith("/Applications/") or path.startswith(str(HOME / "Applications") + "/"))
+        path.startswith(("/Applications/", str(HOME / "Applications") + "/"))
 
 
 def is_our_app(bundle):
@@ -919,13 +917,12 @@ def repair_then_start(source, cleanup=""):
     update), delete the cleanup folder, then start the app again whether or not that worked.
     Paths go in through the environment, quoted, so no folder or user name can break the
     command line."""
-    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
-    env = dict(os.environ, VTQ_MSIEXEC=str(system / "msiexec.exe"), VTQ_SOURCE=source, VTQ_CLEANUP=cleanup,
+    env = dict(os.environ, VTQ_MSIEXEC=str(SYSTEM32 / "msiexec.exe"), VTQ_SOURCE=source, VTQ_CLEANUP=cleanup,
                VTQ_PYTHONW=str(gui_python()), VTQ_SCRIPT=str(Path(__file__).resolve()))
     line = ('cmd.exe /d /v:off /s /c ""%VTQ_MSIEXEC%" /fa "%VTQ_SOURCE%" /passive /norestart'
             + (' & rd /s /q "%VTQ_CLEANUP%"' if cleanup else '') +
             ' & start "" "%VTQ_PYTHONW%" "%VTQ_SCRIPT%""')
-    subprocess.Popen(line, executable=str(system / "cmd.exe"), env=env, close_fds=True, cwd=str(DATA_DIR),
+    subprocess.Popen(line, executable=str(SYSTEM32 / "cmd.exe"), env=env, close_fds=True, cwd=str(DATA_DIR),
                      creationflags=0x08000000 | 0x200)  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
 
 
@@ -940,9 +937,8 @@ def maintenance(product_code, package=""):
         stop_running()  # its files are locked
         repair_then_start(*repair_source(product_code, package))
     elif pick == 1:
-        msiexec = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msiexec.exe"
         # Not from inside the program's folder, or Windows can't remove that folder.
-        start_detached([str(msiexec), "/x", product_code, "/passive", "/norestart"], cwd=HOME)
+        start_detached([str(SYSTEM32 / "msiexec.exe"), "/x", product_code, "/passive", "/norestart"], cwd=HOME)
     return 0
 
 

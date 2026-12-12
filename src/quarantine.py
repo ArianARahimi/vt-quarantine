@@ -1355,6 +1355,8 @@ class Outside:
             sha, when = cleared
             if mode != "off" and time.time() - when >= STALE_DAYS * 86400:
                 self.recheck(path, sha)
+            else:
+                log(f"{path} was cleared before: leaving it")
         elif mode == "move":
             self.take_in(path)
         elif mode == "check":
@@ -1367,7 +1369,6 @@ class Outside:
         shas = read_released_shas()
         if not shas or (sha := sha256(path, _open_nofollow)) not in shas:
             return None
-        log(f"{path} was cleared before: leaving it")
         return sha, shas[sha]
 
     def recheck(self, path, sha):

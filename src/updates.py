@@ -23,9 +23,7 @@ DECLINED_UPDATE = CONFIG_DIR / "declined-update"  # a version the user said no t
 # long ago, or older than this copy, gets one warning (per release, noted here).
 STALE_RELEASE_DAYS = 180
 STALE_NOTED = CONFIG_DIR / "stale-release-noted"
-# Linux packages: pkexec runs `vt-quarantine --install-update` as root under this polkit
-# action (linux/vt-quarantine.policy), so the password prompt says what it's for.
-POLKIT_ACTION = "io.github.arianarahimi.vt-quarantine.update"
+# pkexec runs it as root under linux/vt-quarantine.policy, so the password prompt says what it's for.
 PACKAGED_PROGRAM = "/usr/bin/vt-quarantine"
 PACKAGE_INSTALL = {"deb": ["apt-get", "install", "-y"], "rpm": ["dnf", "install", "-y"],
                    "arch": ["pacman", "-U", "--noconfirm"]}
@@ -327,10 +325,8 @@ class Updater:
     def install(self, kind, version, name, data, page, signed):
         v = "{}.{}.{}".format(*version)
         if kind == "script":
+            save_file(INSTALLED_SCRIPT, data)  # first: the marker would announce an update that failed
             UPDATED_MARKER.write_text(v)
-            tmp = INSTALLED_SCRIPT.with_name(INSTALLED_SCRIPT.name + ".new")
-            tmp.write_bytes(data)
-            os.replace(tmp, INSTALLED_SCRIPT)
         elif kind == "msi":
             msi = DATA_DIR / name
             msi.write_bytes(data)
@@ -370,8 +366,7 @@ class Updater:
         """Closing the offer (or the password prompt) means no to this version."""
         log(f"version {v} declined; the next release will be offered")
         try:
-            DECLINED_UPDATE.parent.mkdir(parents=True, exist_ok=True)
-            DECLINED_UPDATE.write_text(v)
+            save_file(DECLINED_UPDATE, v)
         except OSError as e:
             log(f"could not save that: {e}")
 

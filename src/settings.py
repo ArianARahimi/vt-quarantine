@@ -92,7 +92,6 @@ def pick_folder():
 def windows_pick_folder(title):
     """Windows' own folder dialog (the Explorer-style one, which follows dark mode)."""
     import ctypes
-    import uuid
     from ctypes import wintypes as w
 
     def guid(text):

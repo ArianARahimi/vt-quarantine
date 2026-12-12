@@ -153,6 +153,10 @@ deleted. Files left in quarantine are unlocked, never deleted.
   save into one) are taken up to the quarantine folder and checked; Save As into
   the home folder or a USB stick's top level is learned like any folder. Both have
   only run in unit tests on Linux, not with a real extension or on Windows and macOS.
+- **Browser settings files are now replaced in one step**, so a crash can't cut
+  them short; on Windows that writes Firefox's user.js and prefs.js with Unix
+  line endings. Repair and Uninstall from a reopened .msi now find msiexec in
+  Windows' own system folder. Neither has run on Windows yet.
 - **Taking downloads in from other folders and the settings window are new.**
   The drift notice and quiet checks were clicked through in Windows 11 and macOS
   26 VMs with VirusTotal answers simulated; on Windows the drift notice goes to

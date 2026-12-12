@@ -97,9 +97,12 @@ def without_quarantine(before, points_here):
 
 
 def write_json(path, data):
-    tmp = path.with_name(path.name + ".vtq-new")
-    tmp.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    save_file(path, json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+
+
+def without_setup_block(text):
+    """user.js text minus vt-quarantine's lines."""
+    return re.sub(rf"^{re.escape(USER_JS_BEGIN)}\n.*?^{re.escape(USER_JS_END)}\n?", "", text, flags=re.M | re.S)
 
 
 def read_handlers(folder):
@@ -137,7 +140,7 @@ def setup_firefox_profile(folder):
         text = ""
     if text and not text.endswith("\n"):
         text += "\n"
-    user_js.write_text(text + "\n".join(block) + "\n", encoding="utf-8")
+    save_file(user_js, text + "\n".join(block) + "\n")
     return before
 
 
@@ -211,7 +214,7 @@ def undo_firefox_profile(folder, before):
         text = ""  # prefs.js may still say quarantine
     except (OSError, UnicodeDecodeError):
         return
-    text = re.sub(rf"^{re.escape(USER_JS_BEGIN)}\n.*?^{re.escape(USER_JS_END)}\n?", "", text, flags=re.M | re.S)
+    text = without_setup_block(text)
     # The browser copied the settings into prefs.js, so taking them out of user.js
     # isn't enough. While it's closed, prefs.js can be put back as it was.
     prefs = folder / "prefs.js"
@@ -227,9 +230,9 @@ def undo_firefox_profile(folder, before):
                     if not (m := PREF_LINE.match(line)) or m.group(1) not in DOWNLOAD_PREFS]
             kept += [f'user_pref("{k}", {v});\n' for k, v in before.items()]
             if lines:
-                prefs.write_text("".join(kept), encoding="utf-8")
+                save_file(prefs, "".join(kept))
             if text.strip():
-                user_js.write_text(text, encoding="utf-8")
+                save_file(user_js, text)
             else:
                 user_js.unlink(missing_ok=True)  # it only ever held the setup
             return
@@ -243,7 +246,7 @@ def undo_firefox_profile(folder, before):
                if k not in own and (k in before or k in defaults)]
     if text and not text.endswith("\n"):
         text += "\n"
-    user_js.write_text(text + "\n".join([USER_JS_RESTORE, *restore]) + "\n", encoding="utf-8")
+    save_file(user_js, text + "\n".join([USER_JS_RESTORE, *restore]) + "\n")
 
 
 def chromium_roots():
@@ -723,9 +726,9 @@ def remove_user_js_block(folder):
         text = user_js.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return
-    text = re.sub(rf"^{re.escape(USER_JS_BEGIN)}\n.*?^{re.escape(USER_JS_END)}\n?", "", text, flags=re.M | re.S)
+    text = without_setup_block(text)
     if text.strip():
-        user_js.write_text(text, encoding="utf-8")
+        save_file(user_js, text)
     else:
         user_js.unlink()
 
@@ -826,7 +829,7 @@ def strip_restore_lines(folder):
     kept = re.sub(rf"^{re.escape(USER_JS_RESTORE)}\n(?:user_pref\(\"browser\.download\.[^\n]*\n?)*", "", text,
                   flags=re.M)
     if kept != text:
-        user_js.write_text(kept, encoding="utf-8")
+        save_file(user_js, kept)
 
 
 def pause_browsers():

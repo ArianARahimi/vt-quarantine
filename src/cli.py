@@ -254,7 +254,7 @@ def run():
         log("already running")
         return 0
     (DATA_DIR / "pid").write_text(str(os.getpid()))
-    if WINDOWS or not MACOS:
+    if not MACOS:
         tray = Tray() if WINDOWS else SniTray()
         tray.start()
     UPDATING_MARKER.unlink(missing_ok=True)  # it went through, or didn't

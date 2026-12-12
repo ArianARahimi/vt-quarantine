@@ -195,7 +195,6 @@ WHEELS = {
 }
 
 
-
 def env_dir(var, default):
     value = os.environ.get(var)
     return Path(value) if value and os.path.isabs(value) else default
@@ -330,11 +329,15 @@ def save_file(path, data):
     one, never an empty or half-written one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".new")
-    with open(tmp, "wb") as f:
-        f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def refuse_root():

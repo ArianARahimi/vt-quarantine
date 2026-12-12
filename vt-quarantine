@@ -195,7 +195,6 @@ WHEELS = {
 }
 
 
-
 def env_dir(var, default):
     value = os.environ.get(var)
     return Path(value) if value and os.path.isabs(value) else default
@@ -330,11 +329,15 @@ def save_file(path, data):
     one, never an empty or half-written one."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".new")
-    with open(tmp, "wb") as f:
-        f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
-        f.flush()
-        os.fsync(f.fileno())
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data if isinstance(data, bytes) else data.encode("utf-8"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def refuse_root():
@@ -2982,6 +2985,8 @@ class Outside:
             sha, when = cleared
             if mode != "off" and time.time() - when >= STALE_DAYS * 86400:
                 self.recheck(path, sha)
+            else:
+                log(f"{path} was cleared before: leaving it")
         elif mode == "move":
             self.take_in(path)
         elif mode == "check":
@@ -2994,7 +2999,6 @@ class Outside:
         shas = read_released_shas()
         if not shas or (sha := sha256(path, _open_nofollow)) not in shas:
             return None
-        log(f"{path} was cleared before: leaving it")
         return sha, shas[sha]
 
     def recheck(self, path, sha):
@@ -3105,9 +3109,7 @@ DECLINED_UPDATE = CONFIG_DIR / "declined-update"  # a version the user said no t
 # long ago, or older than this copy, gets one warning (per release, noted here).
 STALE_RELEASE_DAYS = 180
 STALE_NOTED = CONFIG_DIR / "stale-release-noted"
-# Linux packages: pkexec runs `vt-quarantine --install-update` as root under this polkit
-# action (linux/vt-quarantine.policy), so the password prompt says what it's for.
-POLKIT_ACTION = "io.github.arianarahimi.vt-quarantine.update"
+# pkexec runs it as root under linux/vt-quarantine.policy, so the password prompt says what it's for.
 PACKAGED_PROGRAM = "/usr/bin/vt-quarantine"
 PACKAGE_INSTALL = {"deb": ["apt-get", "install", "-y"], "rpm": ["dnf", "install", "-y"],
                    "arch": ["pacman", "-U", "--noconfirm"]}
@@ -3409,10 +3411,8 @@ class Updater:
     def install(self, kind, version, name, data, page, signed):
         v = "{}.{}.{}".format(*version)
         if kind == "script":
+            save_file(INSTALLED_SCRIPT, data)  # first: the marker would announce an update that failed
             UPDATED_MARKER.write_text(v)
-            tmp = INSTALLED_SCRIPT.with_name(INSTALLED_SCRIPT.name + ".new")
-            tmp.write_bytes(data)
-            os.replace(tmp, INSTALLED_SCRIPT)
         elif kind == "msi":
             msi = DATA_DIR / name
             msi.write_bytes(data)
@@ -3452,8 +3452,7 @@ class Updater:
         """Closing the offer (or the password prompt) means no to this version."""
         log(f"version {v} declined; the next release will be offered")
         try:
-            DECLINED_UPDATE.parent.mkdir(parents=True, exist_ok=True)
-            DECLINED_UPDATE.write_text(v)
+            save_file(DECLINED_UPDATE, v)
         except OSError as e:
             log(f"could not save that: {e}")
 
@@ -3658,9 +3657,12 @@ def without_quarantine(before, points_here):
 
 
 def write_json(path, data):
-    tmp = path.with_name(path.name + ".vtq-new")
-    tmp.write_text(json.dumps(data, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    save_file(path, json.dumps(data, separators=(",", ":"), ensure_ascii=False))
+
+
+def without_setup_block(text):
+    """user.js text minus vt-quarantine's lines."""
+    return re.sub(rf"^{re.escape(USER_JS_BEGIN)}\n.*?^{re.escape(USER_JS_END)}\n?", "", text, flags=re.M | re.S)
 
 
 def read_handlers(folder):
@@ -3698,7 +3700,7 @@ def setup_firefox_profile(folder):
         text = ""
     if text and not text.endswith("\n"):
         text += "\n"
-    user_js.write_text(text + "\n".join(block) + "\n", encoding="utf-8")
+    save_file(user_js, text + "\n".join(block) + "\n")
     return before
 
 
@@ -3772,7 +3774,7 @@ def undo_firefox_profile(folder, before):
         text = ""  # prefs.js may still say quarantine
     except (OSError, UnicodeDecodeError):
         return
-    text = re.sub(rf"^{re.escape(USER_JS_BEGIN)}\n.*?^{re.escape(USER_JS_END)}\n?", "", text, flags=re.M | re.S)
+    text = without_setup_block(text)
     # The browser copied the settings into prefs.js, so taking them out of user.js
     # isn't enough. While it's closed, prefs.js can be put back as it was.
     prefs = folder / "prefs.js"
@@ -3788,9 +3790,9 @@ def undo_firefox_profile(folder, before):
                     if not (m := PREF_LINE.match(line)) or m.group(1) not in DOWNLOAD_PREFS]
             kept += [f'user_pref("{k}", {v});\n' for k, v in before.items()]
             if lines:
-                prefs.write_text("".join(kept), encoding="utf-8")
+                save_file(prefs, "".join(kept))
             if text.strip():
-                user_js.write_text(text, encoding="utf-8")
+                save_file(user_js, text)
             else:
                 user_js.unlink(missing_ok=True)  # it only ever held the setup
             return
@@ -3804,7 +3806,7 @@ def undo_firefox_profile(folder, before):
                if k not in own and (k in before or k in defaults)]
     if text and not text.endswith("\n"):
         text += "\n"
-    user_js.write_text(text + "\n".join([USER_JS_RESTORE, *restore]) + "\n", encoding="utf-8")
+    save_file(user_js, text + "\n".join([USER_JS_RESTORE, *restore]) + "\n")
 
 
 def chromium_roots():
@@ -4284,9 +4286,9 @@ def remove_user_js_block(folder):
         text = user_js.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return
-    text = re.sub(rf"^{re.escape(USER_JS_BEGIN)}\n.*?^{re.escape(USER_JS_END)}\n?", "", text, flags=re.M | re.S)
+    text = without_setup_block(text)
     if text.strip():
-        user_js.write_text(text, encoding="utf-8")
+        save_file(user_js, text)
     else:
         user_js.unlink()
 
@@ -4387,7 +4389,7 @@ def strip_restore_lines(folder):
     kept = re.sub(rf"^{re.escape(USER_JS_RESTORE)}\n(?:user_pref\(\"browser\.download\.[^\n]*\n?)*", "", text,
                   flags=re.M)
     if kept != text:
-        user_js.write_text(kept, encoding="utf-8")
+        save_file(user_js, kept)
 
 
 def pause_browsers():
@@ -5162,9 +5164,7 @@ def copy_self():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     src = Path(__file__).resolve()
     if src != INSTALLED_SCRIPT.resolve():
-        tmp = INSTALLED_SCRIPT.with_name(INSTALLED_SCRIPT.name + ".new")
-        shutil.copyfile(src, tmp)
-        os.replace(tmp, INSTALLED_SCRIPT)
+        save_file(INSTALLED_SCRIPT, src.read_bytes())
     return INSTALLED_SCRIPT
 
 
@@ -5191,7 +5191,7 @@ def start_service():
     return "journalctl --user -u vt-quarantine -f"
 
 
-MENU_ENTRY = Path(os.environ.get("XDG_DATA_HOME") or HOME / ".local" / "share") / "applications" / "vt-quarantine.desktop"
+MENU_ENTRY = env_dir("XDG_DATA_HOME", HOME / ".local" / "share") / "applications" / "vt-quarantine.desktop"
 MENU_MARKER = "# Written by vt-quarantine --install; --uninstall removes it."
 
 
@@ -5353,7 +5353,7 @@ def in_applications(bundle):
     from a temporary copy)."""
     path = str(bundle)
     return "/AppTranslocation/" not in path and \
-        (path.startswith("/Applications/") or path.startswith(str(HOME / "Applications") + "/"))
+        path.startswith(("/Applications/", str(HOME / "Applications") + "/"))
 
 
 def is_our_app(bundle):
@@ -5831,13 +5831,12 @@ def repair_then_start(source, cleanup=""):
     update), delete the cleanup folder, then start the app again whether or not that worked.
     Paths go in through the environment, quoted, so no folder or user name can break the
     command line."""
-    system = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
-    env = dict(os.environ, VTQ_MSIEXEC=str(system / "msiexec.exe"), VTQ_SOURCE=source, VTQ_CLEANUP=cleanup,
+    env = dict(os.environ, VTQ_MSIEXEC=str(SYSTEM32 / "msiexec.exe"), VTQ_SOURCE=source, VTQ_CLEANUP=cleanup,
                VTQ_PYTHONW=str(gui_python()), VTQ_SCRIPT=str(Path(__file__).resolve()))
     line = ('cmd.exe /d /v:off /s /c ""%VTQ_MSIEXEC%" /fa "%VTQ_SOURCE%" /passive /norestart'
             + (' & rd /s /q "%VTQ_CLEANUP%"' if cleanup else '') +
             ' & start "" "%VTQ_PYTHONW%" "%VTQ_SCRIPT%""')
-    subprocess.Popen(line, executable=str(system / "cmd.exe"), env=env, close_fds=True, cwd=str(DATA_DIR),
+    subprocess.Popen(line, executable=str(SYSTEM32 / "cmd.exe"), env=env, close_fds=True, cwd=str(DATA_DIR),
                      creationflags=0x08000000 | 0x200)  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
 
 
@@ -5852,9 +5851,8 @@ def maintenance(product_code, package=""):
         stop_running()  # its files are locked
         repair_then_start(*repair_source(product_code, package))
     elif pick == 1:
-        msiexec = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "msiexec.exe"
         # Not from inside the program's folder, or Windows can't remove that folder.
-        start_detached([str(msiexec), "/x", product_code, "/passive", "/norestart"], cwd=HOME)
+        start_detached([str(SYSTEM32 / "msiexec.exe"), "/x", product_code, "/passive", "/norestart"], cwd=HOME)
     return 0
 
 
@@ -5982,7 +5980,6 @@ def pick_folder():
 def windows_pick_folder(title):
     """Windows' own folder dialog (the Explorer-style one, which follows dark mode)."""
     import ctypes
-    import uuid
     from ctypes import wintypes as w
 
     def guid(text):
@@ -6892,7 +6889,7 @@ def run():
         log("already running")
         return 0
     (DATA_DIR / "pid").write_text(str(os.getpid()))
-    if WINDOWS or not MACOS:
+    if not MACOS:
         tray = Tray() if WINDOWS else SniTray()
         tray.start()
     UPDATING_MARKER.unlink(missing_ok=True)  # it went through, or didn't
