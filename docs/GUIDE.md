@@ -18,9 +18,10 @@ up its SHA-256 hash on VirusTotal:
 | ❔ Unknown program, script or installer | Uploaded to VirusTotal for a scan. Flagged is held as above; 0 detections is held as first seen just now |
 | ❔ Unknown document, archive, disk image, … | Asks first: **Upload**, **Delete** or **Mark as safe** (see [Privacy](#privacy-and-security)) |
 
-A clean verdict more than 30 days old is checked again first: VirusTotal doesn't
-rescan files by itself, and engines may have learned about the file since. If
-that rescan fails or takes over 5 minutes, the old verdict counts.
+A clean verdict more than 30 days old still counts, and vt-quarantine asks
+VirusTotal to rescan the file: VirusTotal doesn't rescan by itself, and engines may
+have learned about the file since. It doesn't wait (with a free key a rescan can
+take hours); the next download of the same file gets the new verdict.
 
 While VirusTotal scans a file, which can take a few minutes, a "Scanning on
 VirusTotal" notification stays up. A file that changes after it was checked is
