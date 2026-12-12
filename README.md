@@ -145,18 +145,18 @@ deleted. Files left in quarantine are unlocked, never deleted.
 - **A download saved over a file of the same name is caught when the browser
   replaces the file**, which is how it finishes downloads. One that rewrites the
   old file in place looks like an edit and isn't taken in; whether a Firefox-based
-  Save As on Linux does that hasn't been tried. Shortcuts (.lnk, .url, .desktop,
-  .webloc) saved outside quarantine are taken in like any download; whether
-  dragging a link out of a browser marks the shortcut it makes as a download (it
-  would then be held) is untested. Both have only run in unit tests.
-- **Downloads in a subfolder of the quarantine folder** (a browser extension can
-  save into one) are taken up to the quarantine folder and checked; Save As into
-  the home folder or a USB stick's top level is learned like any folder. Both have
-  only run in unit tests on Linux, not with a real extension or on Windows and macOS.
-- **Browser settings files are now replaced in one step**, so a crash can't cut
-  them short; on Windows that writes Firefox's user.js and prefs.js with Unix
-  line endings. Repair and Uninstall from a reopened .msi now find msiexec in
-  Windows' own system folder. Neither has run on Windows yet.
+  Save As on Linux does that hasn't been tried. On Windows, a replacement with the
+  same size and the same modified time as the old file isn't noticed (a browser
+  download always gets a new time). Shortcuts (.lnk, .url, .desktop, .webloc) saved
+  outside quarantine are taken in like any download; whether dragging a link out of
+  a browser marks the shortcut it makes as a download is untested.
+- **Downloads in a subfolder of the quarantine folder** are taken up to the
+  quarantine folder and checked, and Save As into the home folder is learned like
+  any folder. Tested with files put there by hand, not with a real browser
+  extension; Save As to a USB stick's top level hasn't been tried.
+- **On Windows, a file whose name hides its real extension** (with a right-to-left
+  mark) is blocked by Microsoft Defender, so vt-quarantine can't read it and shows
+  "Scan failed" with a technical error instead of saying Defender stopped it.
 - **Taking downloads in from other folders and the settings window are new.**
   The drift notice and quiet checks were clicked through in Windows 11 and macOS
   26 VMs with VirusTotal answers simulated; on Windows the drift notice goes to
