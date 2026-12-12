@@ -222,13 +222,12 @@ again if deleted), browser setup for Chrome, Brave and Opera GX (with
 something is fullscreen, the clipboard, upgrading by hand (the key is kept),
 updating itself (2.2.3 to 2.3.0) and uninstalling. Also on a real Windows 11
 install (Windows To Go): installing, dark and light mode, the tray menu,
-Waterfox downloads, Quit and starting again, and uninstalling.
+Waterfox downloads, Quit and starting again, uninstalling, and opening the
+installer again to Repair or Uninstall (2.9.2).
 
 - **The installer is unsigned.** SmartScreen warns once (**More info → Run
   anyway**) until it's code-signed and known.
-- **Opening the installer again (Repair or Uninstall)** was tried in a Windows 11
-  VM only (also on a copy installed by an update), not yet on real hardware. A
-  repair that fails says nothing; the program starts again either way.
+- **A repair that fails says nothing**; the program starts again either way.
 - **Uninstalling with the API key window open** leaves the program folder behind
   (empty), because that window keeps it in use. Close the window first.
 - **Firefox, LibreWolf, Floorp, Chromium, Vivaldi and Opera** are set up the same
