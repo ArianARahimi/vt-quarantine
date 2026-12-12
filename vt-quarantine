@@ -1794,19 +1794,26 @@ def just_released(path):
 
 
 def read_released_shas():
+    """{sha: when it was cleared}, oldest first."""
     try:
         data = json.loads(RELEASED_SHAS.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return []
-    return [x for x in data if isinstance(x, str)] if isinstance(data, list) else []
+        return {}
+    if isinstance(data, list):  # the earlier list had no times: each counts as long ago
+        return {x: 0 for x in data if isinstance(x, str)}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, (int, float))}
 
 
 def remember_released(sha):
     with ORIGINS_LOCK:
-        shas = [x for x in read_released_shas() if x != sha] + [sha]
+        shas = read_released_shas()
+        shas.pop(sha, None)
+        shas[sha] = int(time.time())
         RELEASED_SHAS.parent.mkdir(parents=True, exist_ok=True)
         tmp = RELEASED_SHAS.with_name(RELEASED_SHAS.name + ".new")
-        tmp.write_text(json.dumps(shas[-RELEASED_SHAS_MAX:]), encoding="utf-8")
+        tmp.write_text(json.dumps(dict(list(shas.items())[-RELEASED_SHAS_MAX:])), encoding="utf-8")
         os.replace(tmp, RELEASED_SHAS)
 
 
@@ -2885,26 +2892,48 @@ class Outside:
         while True:
             path = self.queue.get()
             try:
-                if wait_complete(path) and not just_released(path) and not self.cleared_before(path):
-                    if watch_mode() == "move":
-                        self.take_in(path)
-                    elif watch_mode() == "check":
-                        self.check(path)
+                if wait_complete(path) and not just_released(path):
+                    self.process(path)
             except Exception as e:
                 log(f"error on {path}: {e}")
             finally:
                 forget_released(path)
                 self.queued.discard(path)
 
+    def process(self, path):
+        """One finished download outside quarantine: taken in or checked, by the mode."""
+        mode = watch_mode()
+        if cleared := self.cleared_at(path):
+            sha, when = cleared
+            if mode != "off" and time.time() - when >= STALE_DAYS * 86400:
+                self.recheck(path, sha)
+        elif mode == "move":
+            self.take_in(path)
+        elif mode == "check":
+            self.check(path)
+
     @staticmethod
-    def cleared_before(path):
-        """The same contents were released as clean already (a released download copied
-        or moved to another folder)."""
+    def cleared_at(path):
+        """(sha, when) if the same contents were released as clean already (a released
+        download copied or moved to another folder), else None."""
         shas = read_released_shas()
-        if shas and sha256(path, _open_nofollow) in shas:
-            log(f"{path} was cleared before: leaving it")
-            return True
-        return False
+        if not shas or (sha := sha256(path, _open_nofollow)) not in shas:
+            return None
+        log(f"{path} was cleared before: leaving it")
+        return sha, shas[sha]
+
+    def recheck(self, path, sha):
+        """Contents cleared long ago: look them up again where they are, warn if flagged now."""
+        attrs = lookup(path.name, sha)
+        if attrs is None:
+            log(f"{path.name} is no longer on VirusTotal (cleared before)")
+            return
+        stats, results = attrs["last_analysis_stats"], attrs.get("last_analysis_results")
+        log(verdict_line(path.name, stats, results))
+        if classify(stats, attrs.get("tags")) == "flagged":
+            self.warn(path, sha, stats, results)
+        else:
+            remember_released(sha)  # good for another STALE_DAYS
 
     @staticmethod
     def take_in(path):
