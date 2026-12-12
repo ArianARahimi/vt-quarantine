@@ -14,7 +14,8 @@ up its SHA-256 hash on VirusTotal:
 | ✅ Clean (0 detections) | Moved to Downloads, with a short note and an **Open folder** button |
 | ⚠️ Flagged by any engine | Held. The notification lists the engines (see [Flagged files](#flagged-files)) |
 | 🔒 Password-protected archive | Held, because engines can't see inside, so "0 detections" means nothing |
-| ❔ Unknown program, script or installer | Uploaded to VirusTotal for a scan, then handled as above |
+| 🕒 First seen by VirusTotal under a day ago | Held, because engines may not know it yet, so "0 detections" means little |
+| ❔ Unknown program, script or installer | Uploaded to VirusTotal for a scan. Flagged is held as above; 0 detections is held as first seen just now |
 | ❔ Unknown document, archive, disk image, … | Asks first: **Upload**, **Delete** or **Mark as safe** (see [Privacy](#privacy-and-security)) |
 
 A clean verdict more than 30 days old is checked again first: VirusTotal doesn't

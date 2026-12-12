@@ -98,6 +98,8 @@ installed. Details: [guide](docs/GUIDE.md#browser-setup).
 - **Clean** (no engine flags it): moved to Downloads, with a short note.
 - **Flagged:** stays locked in quarantine. **Show report**, then **Delete** or
   **Mark as safe**.
+- **New to VirusTotal** (first seen under a day ago, or just uploaded): held,
+  even at 0 detections, since engines may not know it yet. **Mark as safe** lets it out.
 - **Unknown to VirusTotal:** programs are uploaded for a scan; documents and
   archives ask first, since uploads can be seen by VirusTotal's paying users.
   Documents can be set to upload without asking.

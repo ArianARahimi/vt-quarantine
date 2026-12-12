@@ -2312,10 +2312,11 @@ class Quarantine:
             stats, results, tags = upload(path, sha)
         finally:
             progress.close()
-        return self.verdict(path, sha, sig, stats, results, tags)
+        # Unknown until this upload: as new as a file can be, so 0 detections is no verdict.
+        return self.verdict(path, sha, sig, stats, results, tags, time.time())
 
     def verdict(self, path, sha, sig, stats, results, tags=None, first_seen=None):
-        """first_seen: when VirusTotal first saw a file it already knew (None for an upload)."""
+        """first_seen: when VirusTotal first saw the file (now, for one just uploaded)."""
         log(verdict_line(path.name, stats, results))
         bad, _, total, body = detection_summary(stats, results)
         name = html.escape(path.name)
@@ -2332,9 +2333,10 @@ class Quarantine:
                                    f"{name} is password-protected, so VirusTotal could not scan its "
                                    f"contents (0/{total} means nothing here).", "dialog-warning")
         if kind == "new":
-            hours = max(1, int((time.time() - first_seen) // 3600))
+            hours = int((time.time() - first_seen) // 3600)
+            when = f"{hours} h ago" if hours else "within the last hour"
             return self.no_verdict(path, sha, sig, "New to VirusTotal",
-                                   f"{name} was first seen by VirusTotal {hours} h ago, so engines may not "
+                                   f"{name} was first seen by VirusTotal {when}, so engines may not "
                                    f"know it yet (0/{total} means little here).", "dialog-warning")
         if kind == "clean":
             return self.release_unchanged(path, sha, sig, "Clean, moved to {}",
