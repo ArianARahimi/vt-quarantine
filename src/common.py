@@ -16,6 +16,7 @@ import argparse
 import collections
 import configparser
 import contextlib
+import errno
 import hashlib
 import html
 import io

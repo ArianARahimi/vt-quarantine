@@ -7,8 +7,33 @@ def _open_nofollow(path):
     if not hasattr(os, "O_NOFOLLOW"):  # Windows
         if os.path.islink(path):
             raise OSError(f"refusing to follow symbolic link {path}")
-        return open(path, "rb")
+        try:
+            return open(path, "rb")
+        except OSError as e:
+            # The C runtime calls every Windows error it has no name for EINVAL, Microsoft
+            # Defender's block included: Windows itself says which it was.
+            code = win32_open_error(path) if e.errno == errno.EINVAL else 0
+            if code:
+                blocked = OSError(e.errno, e.strerror, str(path))
+                blocked.winerror = code
+                raise blocked from e
+            raise
     return os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb")
+
+
+def win32_open_error(path):
+    """Windows: the error opening path for reading gives (0 if it opens)."""
+    import ctypes
+    from ctypes import wintypes as w
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = w.HANDLE
+    kernel32.CreateFileW.argtypes = (w.LPCWSTR, w.DWORD, w.DWORD, ctypes.c_void_p, w.DWORD, w.DWORD, w.HANDLE)
+    kernel32.CloseHandle.argtypes = (w.HANDLE,)
+    handle = kernel32.CreateFileW(str(path), 0x80000000, 7, None, 3, 0, None)  # GENERIC_READ, share all, OPEN_EXISTING
+    if handle == w.HANDLE(-1).value:
+        return ctypes.get_last_error()
+    kernel32.CloseHandle(handle)
+    return 0
 
 
 def open_nofollow(path):
@@ -681,10 +706,12 @@ class Quarantine:
                 lock_file(path)
                 hold = self.check(path)
         except Exception as e:
-            log(f"error on {path.name}: {e}")
-            hold = self.ask(path, None, "Scan failed",
-                            f"{html.escape(path.name)}\n{html.escape(str(e))}",
-                            "dialog-error", [("retry", "Retry")])
+            if defender_blocked(e, path, "It stays in quarantine; "):
+                hold = True  # without a question: nothing here can open it, and no Retry would help
+            else:
+                log(f"error on {path.name}: {e}")
+                hold = self.ask(path, None, "Scan failed", f"{html.escape(path.name)}\n{html.escape(str(e))}",
+                                "dialog-error", [("retry", "Retry")])
         finally:
             with self.lock:
                 self.active.discard(path)
@@ -870,6 +897,17 @@ class Quarantine:
 # saving (Linux: its "name.part" or ".crdownload" file renamed to the final name).
 
 CLOUD_PLACEHOLDER = 0x1000 | 0x40000 | 0x400000  # Windows: offline, recall on open / on data access
+DEFENDER_BLOCKED = (225, 226)  # ERROR_VIRUS_INFECTED, ERROR_VIRUS_DELETED: what opening it gives
+
+
+def defender_blocked(error, path, where=""):
+    """Say so if error is Windows refusing to open path because Microsoft Defender flagged it."""
+    if getattr(error, "winerror", None) not in DEFENDER_BLOCKED:
+        return False
+    log(f"Microsoft Defender blocked {path}")
+    notifier.notify("Blocked by Microsoft Defender", f"{html.escape(path.name)} was found to be a threat and "
+                    f"can't be opened. {where}Windows Security has the details.", "critical", "dialog-warning")
+    return True
 WATCH_MODES = ("move", "check", "off")
 NO_FOLDER_WATCH = CONFIG_DIR / "no-folder-watch"  # the earlier way to turn it off
 
@@ -995,21 +1033,28 @@ def outside_size(st):
     return st.st_size
 
 
+def created_ns(st):
+    """Windows: when the file was made. A file saved over another is a new file, made
+    now, even when its size and modified time copy the old one's."""
+    return getattr(st, "st_birthtime_ns", None) or st.st_ctime_ns  # (st_ctime before Python 3.12)
+
+
 def outside_record(entry, old=None):
-    """(size as outside_size gives it, mtime_ns, file id) of a listed file. A file saved
-    over another has a new id (inode, Windows file ID); one edited in place keeps it.
-    Costs nothing for a known file: the inode comes with the listing, and Windows reads
-    the ID only once size or time changed."""
+    """(size as outside_size gives it, mtime_ns, file id, Windows creation time) of a listed
+    file. A file saved over another has a new id (inode, Windows file ID); one edited in
+    place keeps it. Costs nothing for a known file: the inode comes with the listing, and
+    Windows reads the ID only once size or a time in the listing changed."""
     if old is not None and old[0] != 0:  # (an empty placeholder is always looked at again)
         if not WINDOWS and entry.inode() == old[2]:
             return old
         st = entry.stat(follow_symlinks=False)
-        if WINDOWS and (outside_size(st), st.st_mtime_ns) == old[:2]:
+        if WINDOWS and (outside_size(st), st.st_mtime_ns, created_ns(st)) == (old[0], old[1], old[3]):
             return old
     else:
         st = entry.stat(follow_symlinks=False)
-    file_id = os.stat(entry.path, follow_symlinks=False).st_ino if WINDOWS else st.st_ino
-    return outside_size(st), st.st_mtime_ns, file_id
+    if not WINDOWS:
+        return outside_size(st), st.st_mtime_ns, st.st_ino, 0
+    return outside_size(st), st.st_mtime_ns, os.stat(entry.path, follow_symlinks=False).st_ino, created_ns(st)
 
 
 def same_file(old, new):
@@ -1343,7 +1388,8 @@ class Outside:
                 if wait_complete(path) and not just_released(path):
                     self.process(path)
             except Exception as e:
-                log(f"error on {path}: {e}")
+                if not defender_blocked(e, path):
+                    log(f"error on {path}: {e}")
             finally:
                 forget_released(path)
                 self.queued.discard(path)
@@ -1402,7 +1448,6 @@ class Outside:
                     win_move(tmp, path)
                     raise
             else:
-                import errno
                 try:
                     os.link(path, dest, follow_symlinks=False)  # fails if the name was taken meanwhile
                     path.unlink()
