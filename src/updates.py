@@ -187,6 +187,15 @@ def find_update(kind, skip=None):
     return version, name, data, release.get("html_url", ""), (sums, signature)
 
 
+def release_page(url):
+    """The release notes page GitHub named, if it is one of this program's (it isn't
+    covered by the signature): anything else would be opened by the system."""
+    prefix = f"https://github.com/{REPO}/releases/"
+    if isinstance(url, str) and url.startswith(prefix) and url.isprintable():
+        return url
+    return prefix + "latest"
+
+
 def signed_sums(sums, signature, what):
     """A release's SHA256SUMS as {file: digest}, if a trusted key signed it."""
     if not any(ed25519_verify(bytes.fromhex(key), sums, signature) for key in RELEASE_KEYS):
@@ -312,7 +321,7 @@ class Updater:
         try:
             # Someone who said no to a version isn't asked again until the next one.
             found = find_update(kind, declined_version() if kind == "package" and not asked else None)
-        except (OSError, RuntimeError, ValueError, KeyError) as e:
+        except Exception as e:  # GitHub's answer is untrusted: any shape it takes is a failed check
             log(f"update check failed: {e}")
             if asked:
                 notifier.tell("Couldn't check for updates", html.escape(str(e)), "dialog-warning")
@@ -350,7 +359,7 @@ class Updater:
                                          [("update", "Update"), ("notes", "What's new")])
                 if choice != "notes":
                     break
-                open_url(page)
+                open_url(release_page(page))
                 time.sleep(2)  # so a repeated click doesn't land on the next popup
             if choice == "":
                 self.decline(v)

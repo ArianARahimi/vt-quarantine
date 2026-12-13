@@ -77,7 +77,10 @@ downloaded by a browser, or, on Linux, a file a browser has just finished saving
 (its `.part` or `.crdownload` file renamed to the final name). Files that were
 there before vt-quarantine started, hidden files and Windows cloud files not yet
 on the computer are left alone. A download saved over a file of the same name
-counts as new.
+counts as new; on Windows, a document your own app saves by replacing it (as
+Word does) counts as your edit and stays where it is. A download whose name is
+too long for the quarantine folder is taken in under a shorter name and comes
+back with it; one that can't be moved there at all is checked where it is.
 
 On macOS, Desktop and Documents are only watched if you allow it in the
 settings (macOS asks for permission to read them); Downloads, Music, Pictures

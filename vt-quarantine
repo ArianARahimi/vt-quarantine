@@ -1775,10 +1775,19 @@ def partial_nearby(folder):
         return False
 
 
+def stat_sig(path):
+    """(size, mtime_ns) of path, or None if it isn't there."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_size, st.st_mtime_ns
+
+
 def wait_complete(path):
     """Wait until the browser has finished writing; False if the file went away."""
     part = path.with_name(path.name + ".part")
-    last, empty_for = None, 0
+    last, empty_for, part_last = None, 0, None
     while True:
         try:
             st = path.stat()
@@ -1787,8 +1796,13 @@ def wait_complete(path):
         sig = (st.st_size, st.st_mtime_ns)
         # Firefox makes an empty placeholder, and its .part may have a random name
         # (when the name came from a redirect), so an empty file waits for every
-        # partial download here, and a while longer.
-        busy = part.exists() or (st.st_size == 0 and partial_nearby(path.parent))
+        # partial download here, and a while longer. A file with contents waits for
+        # its .part only while that is still being written: a finished download with
+        # a "name.part" file beside that never changes is checked like any other.
+        part_sig, part_was = stat_sig(part), part_last
+        part_last = part_sig
+        busy = (part_sig is not None and (st.st_size == 0 or part_sig != part_was)) or \
+            (st.st_size == 0 and partial_nearby(path.parent))
         empty_for = empty_for + STABLE_SECONDS if sig == last and st.st_size == 0 else 0
         if not busy and sig == last and (st.st_size or empty_for >= EMPTY_SECONDS):
             return True
@@ -1845,10 +1859,7 @@ def remember_released(sha):
         shas = read_released_shas()
         shas.pop(sha, None)
         shas[sha] = int(time.time())
-        RELEASED_SHAS.parent.mkdir(parents=True, exist_ok=True)
-        tmp = RELEASED_SHAS.with_name(RELEASED_SHAS.name + ".new")
-        tmp.write_text(json.dumps(dict(list(shas.items())[-RELEASED_SHAS_MAX:])), encoding="utf-8")
-        os.replace(tmp, RELEASED_SHAS)
+        save_file(RELEASED_SHAS, json.dumps(dict(list(shas.items())[-RELEASED_SHAS_MAX:])))
 
 
 def prune_origins():
@@ -1858,9 +1869,7 @@ def prune_origins():
         data = read_origins()
         kept = {name: folder for name, folder in data.items() if (QUARANTINE / name).exists()}
         if kept != data:
-            tmp = ORIGINS.with_name(ORIGINS.name + ".new")
-            tmp.write_text(json.dumps(kept), encoding="utf-8")
-            os.replace(tmp, ORIGINS)
+            save_file(ORIGINS, json.dumps(kept))
 
 
 def read_origins():
@@ -1880,21 +1889,34 @@ def set_origin(name, folder):
                 return
         else:
             data[name] = str(folder)
-        ORIGINS.parent.mkdir(parents=True, exist_ok=True)
-        tmp = ORIGINS.with_name(ORIGINS.name + ".new")
-        tmp.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(tmp, ORIGINS)
+        save_file(ORIGINS, json.dumps(data))
+
+
+def fit_name(folder, name, n=0):
+    """name, or "name (n)" for n > 0, with the part before the extension cut short so it
+    fits in folder: 255 bytes on Linux and macOS, and on Windows also a whole path under
+    260 characters (what Explorer and most programs can still open)."""
+    stem, suffix = Path(name).stem, Path(name).suffix
+    tail = f" ({n}){suffix}" if n else suffix
+
+    def fits(candidate):
+        if WINDOWS:
+            return len(candidate) <= 255 and len(str(folder / candidate)) < 260
+        return len(os.fsencode(candidate)) <= 255
+    while stem and not fits(stem + tail):
+        stem = stem[:-1]
+    return stem + tail
 
 
 def free_quarantine_name(name):
     """A path in quarantine that no file has and no origin record holds."""
     origins = read_origins()
-    dest = QUARANTINE / name
-    n = 1
-    while os.path.lexists(dest) or dest.name in origins:
-        dest = QUARANTINE / f"{Path(name).stem} ({n}){Path(name).suffix}"
+    n = 0
+    while True:
+        dest = QUARANTINE / fit_name(QUARANTINE, name, n)
+        if not os.path.lexists(dest) and dest.name not in origins:
+            return dest
         n += 1
-    return dest
 
 
 def lift_nested(folder):
@@ -1991,10 +2013,9 @@ def copy_mac_attributes(path, copy):
 def move_new(src, folder, name, taken=lambda n: False):
     """Linux/macOS: move src into folder as name, or "name (1)" and so on, never replacing a
     file that turns up meanwhile (a hard link only takes a free name). Returns where it went."""
-    stem, suffix = Path(name).stem, Path(name).suffix
     n = 0
     while True:
-        dest = folder / (name if n == 0 else f"{stem} ({n}){suffix}")
+        dest = folder / fit_name(folder, name, n)
         n += 1
         if taken(dest.name) or os.path.lexists(dest):
             continue
@@ -2047,10 +2068,10 @@ def release(path, sha=None, clean=False):
     afterwards. Windows moves the file itself (a copy would lose the mark that it came
     from the internet), once no program has it open."""
     folder = release_dir(path)
-    dest = folder / path.name
+    dest = folder / fit_name(folder, path.name)
     n = 1
     while WINDOWS and dest.exists():
-        dest = folder / f"{path.stem} ({n}){path.suffix}"
+        dest = folder / fit_name(folder, path.name, n)
         n += 1
     if WINDOWS:
         note_released(dest)  # (a move there refuses a name that's taken)
@@ -2067,7 +2088,11 @@ def release(path, sha=None, clean=False):
             if changed:
                 tmp.unlink()
             else:
-                dest = move_new(tmp, folder, path.name)
+                try:
+                    dest = move_new(tmp, folder, path.name)
+                except BaseException:
+                    tmp.unlink(missing_ok=True)  # no hidden copy left behind in the folder
+                    raise
                 path.unlink()
     except BaseException:
         forget_released(dest)
@@ -2326,7 +2351,12 @@ class Quarantine:
                     continue
                 self.active.add(path)
                 self.flagged.discard(path)  # a new file at an old flagged path
-            threading.Thread(target=self.handle, args=(path,), daemon=True).start()
+            try:
+                threading.Thread(target=self.handle, args=(path,), daemon=True).start()
+            except RuntimeError:  # no thread to be had right now: taken up again next look
+                with self.lock:
+                    self.active.discard(path)
+                raise
         with self.lock:
             self.held = {p for p in self.held if p.exists()}
 
@@ -2339,6 +2369,8 @@ class Quarantine:
         except Exception as e:
             if defender_blocked(e, path, "It stays in quarantine; "):
                 hold = True  # without a question: nothing here can open it, and no Retry would help
+            elif not os.path.lexists(path):
+                log(f"{path.name} went away while it was checked ({e})")
             else:
                 log(f"error on {path.name}: {e}")
                 hold = self.ask(path, None, "Scan failed", f"{html.escape(path.name)}\n{html.escape(str(e))}",
@@ -2689,8 +2721,10 @@ def outside_record(entry, old=None):
 
 
 def same_file(old, new):
-    """Seen before and not saved over (an empty placeholder filled in counts as new)."""
-    return old is not None and old[0] != 0 and old[2] == new[2]
+    """Seen before and not saved over (an empty placeholder filled in counts as new). On
+    Windows an app saving a document through ReplaceFile gives it a new file ID but keeps
+    its creation time and download mark: that's the user's own edit, not a download."""
+    return old is not None and old[0] != 0 and (old[2] == new[2] or old[3] != 0 and old[3] == new[3])
 
 
 def marked_download(path):
@@ -3035,7 +3069,13 @@ class Outside:
             else:
                 log(f"{path} was cleared before: leaving it")
         elif mode == "move":
-            self.take_in(path)
+            try:
+                self.take_in(path)
+            except OSError as e:  # never left unchecked: looked up where it is instead
+                if not os.path.lexists(path):  # (a path too long for Windows says "not found" too)
+                    raise
+                log(f"could not take {path} into quarantine ({e}): checking it where it is")
+                self.check(path)
         elif mode == "check":
             self.check(path)
 
@@ -3319,6 +3359,15 @@ def find_update(kind, skip=None):
     return version, name, data, release.get("html_url", ""), (sums, signature)
 
 
+def release_page(url):
+    """The release notes page GitHub named, if it is one of this program's (it isn't
+    covered by the signature): anything else would be opened by the system."""
+    prefix = f"https://github.com/{REPO}/releases/"
+    if isinstance(url, str) and url.startswith(prefix) and url.isprintable():
+        return url
+    return prefix + "latest"
+
+
 def signed_sums(sums, signature, what):
     """A release's SHA256SUMS as {file: digest}, if a trusted key signed it."""
     if not any(ed25519_verify(bytes.fromhex(key), sums, signature) for key in RELEASE_KEYS):
@@ -3444,7 +3493,7 @@ class Updater:
         try:
             # Someone who said no to a version isn't asked again until the next one.
             found = find_update(kind, declined_version() if kind == "package" and not asked else None)
-        except (OSError, RuntimeError, ValueError, KeyError) as e:
+        except Exception as e:  # GitHub's answer is untrusted: any shape it takes is a failed check
             log(f"update check failed: {e}")
             if asked:
                 notifier.tell("Couldn't check for updates", html.escape(str(e)), "dialog-warning")
@@ -3482,7 +3531,7 @@ class Updater:
                                          [("update", "Update"), ("notes", "What's new")])
                 if choice != "notes":
                     break
-                open_url(page)
+                open_url(release_page(page))
                 time.sleep(2)  # so a repeated click doesn't land on the next popup
             if choice == "":
                 self.decline(v)
