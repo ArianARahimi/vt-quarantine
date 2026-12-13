@@ -149,8 +149,11 @@ deleted. Files left in quarantine are unlocked, never deleted.
   again that keeps its old creation time is checked where it is, not taken in: an
   app saving a document through ReplaceFileW does that, and so does a download that
   deletes the old file and makes it again within 15 seconds (NTFS gives the name
-  its creation time back). Such a download is looked up and flagged ones are
-  reported, but it isn't locked while it's checked. Measured on Windows 11 with
+  its creation time back). Such a download is looked up but isn't locked while it's
+  checked. A program (.exe, .msi and the like) gets a notice for anything quarantine
+  would hold: flagged, unknown to VirusTotal, new to it, encrypted or scanned by too
+  few engines. Any other file, such as a document being edited, gets one only when
+  it's flagged, so saving a downloaded document doesn't ask every time. Measured on Windows 11 with
   ReplaceFileW and with delete and create, not with Word or a browser doing it. On
   macOS and Linux the system's own way of saving in place (NSFileManager, GLib)
   drops the download mark, so it isn't taken.
@@ -164,8 +167,10 @@ deleted. Files left in quarantine are unlocked, never deleted.
 - **Long names are shortened to fit.** A download whose name, or name with "(1)"
   added, doesn't fit in the quarantine folder or where it goes back (255 bytes,
   and on Windows a whole path under 260 characters) gets the part before its
-  extension cut short. One that still can't be moved into quarantine is checked
-  where it is, with a notice if flagged. Tested with real daemons on Windows 11,
+  extension cut short, and if that isn't enough, the extension too. A download that
+  still can't be moved into quarantine (a full disk, a folder it can't write to) is
+  checked where it is, unlocked, with a notice for anything quarantine would hold.
+  Tested with real daemons on Windows 11,
   macOS 26, Ubuntu 26.04 and Fedora 44, with files put there by hand.
 - **A finished download next to a "name.part" that never changes is checked.**
   A site can start two downloads, "setup.exe.part" and then "setup.exe"; the

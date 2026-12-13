@@ -1897,15 +1897,17 @@ def fit_name(folder, name, n=0):
     fits in folder: 255 bytes on Linux and macOS, and on Windows also a whole path under
     260 characters (what Explorer and most programs can still open)."""
     stem, suffix = Path(name).stem, Path(name).suffix
-    tail = f" ({n}){suffix}" if n else suffix
+    number = f" ({n})" if n else ""
 
     def fits(candidate):
         if WINDOWS:
             return len(candidate) <= 255 and len(str(folder / candidate)) < 260
         return len(os.fsencode(candidate)) <= 255
-    while stem and not fits(stem + tail):
+    while stem and not fits(stem + number + suffix):
         stem = stem[:-1]
-    return stem + tail
+    while len(suffix) > 1 and not fits(stem + number + suffix):  # an extension too long to leave room
+        suffix = suffix[:-1]
+    return stem + number + suffix
 
 
 def free_quarantine_name(name):
@@ -2230,15 +2232,16 @@ SAFE_LIST = CONFIG_DIR / "marked-safe"
 def marked_safe(sha):
     """Was this exact file (by SHA-256) marked safe before?"""
     try:
-        lines = SAFE_LIST.read_text().splitlines()
-    except (OSError, UnicodeDecodeError):
+        # (Windows wrote names in its code page before: the digests read the same either way.)
+        lines = SAFE_LIST.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
         return False
     return any(line.split(maxsplit=1)[:1] == [sha] for line in lines)
 
 
 def remember_safe(sha, name):
     SAFE_LIST.parent.mkdir(parents=True, exist_ok=True)
-    with open(SAFE_LIST, "a") as f:
+    with open(SAFE_LIST, "a", encoding="utf-8") as f:
         f.write(f"{sha}  {' '.join(name.split())}\n")
         f.flush()
         os.fsync(f.fileno())
@@ -2572,6 +2575,13 @@ def defender_blocked(error, path, where=""):
                     f"can't be opened. {where}Windows Security has the details.", "critical", "dialog-warning")
     return True
 WATCH_MODES = ("move", "check", "off")
+# What a download checked where it is (move mode) is told when there's no verdict.
+OUTSIDE_NO_VERDICT = {
+    "no_engines": ("No engines could scan this file", "no engine on VirusTotal could scan it."),
+    "few_engines": ("Too few engines scanned this file", "too few engines on VirusTotal could scan it."),
+    "encrypted": ("Encrypted archive", "it's password-protected, so VirusTotal couldn't scan its contents."),
+    "new": ("New to VirusTotal", "VirusTotal first saw it under a day ago, so engines may not know it yet."),
+}
 NO_FOLDER_WATCH = CONFIG_DIR / "no-folder-watch"  # the earlier way to turn it off
 
 
@@ -3081,7 +3091,8 @@ class Outside:
         elif mode == "move" and in_place:
             # Maybe a document the user has open: not taken away, but still looked up.
             log(f"{path} was saved again keeping its creation time: checking it where it is")
-            self.check(path)
+            # A program isn't the user's own edit: everything quarantine would hold is named.
+            self.check(path, strict=path.suffix.lower() in AUTO_UPLOAD_EXT)
         elif mode == "move":
             try:
                 self.take_in(path)
@@ -3089,7 +3100,7 @@ class Outside:
                 if not os.path.lexists(path):  # (a path too long for Windows says "not found" too)
                     raise
                 log(f"could not take {path} into quarantine ({e}): checking it where it is")
-                self.check(path)
+                self.check(path, strict=True)
         elif mode == "check":
             self.check(path)
 
@@ -3152,29 +3163,53 @@ class Outside:
         lock_file(dest)
         log(f"took {path} into quarantine")
 
-    def check(self, path):
+    def check(self, path, strict=False):
+        """Look a download up where it is and warn if it's flagged. strict (move mode, where it
+        couldn't be taken in): whatever quarantine would hold is named too, not only flagged files."""
         sha = sha256(path, _open_nofollow)
         log(f"checking {path} (saved outside quarantine) {sha}")
         attrs = lookup(path.name, sha)
+        first_seen = None
         if attrs is None:
-            if path.stat().st_size > UPLOAD_MAX or not should_auto_upload(path) or not auto_uploads.take():
+            too_big = path.stat().st_size > UPLOAD_MAX
+            if too_big or not should_auto_upload(path) or not auto_uploads.take():
                 log(f"{path.name} is unknown to VirusTotal (not uploaded)")
+                if strict:
+                    self.no_verdict(path, sha, "Not on VirusTotal", "VirusTotal doesn't know it"
+                                    + (" and it's too large to upload." if too_big else "."), report=False)
                 return
             stats, results, tags = upload(path, sha)
+            first_seen = time.time()  # unknown until now: as new as a file can be
         else:
             stats, results, tags = attrs["last_analysis_stats"], attrs.get("last_analysis_results"), attrs.get("tags")
+            first_seen = attrs.get("first_submission_date")
         log(verdict_line(path.name, stats, results))
-        if classify(stats, tags) == "flagged":
+        kind = classify(stats, tags, first_seen if strict else None)
+        if kind == "flagged":
             self.warn(path, sha, stats, results)
+        elif strict and kind != "clean":
+            self.no_verdict(path, sha, *OUTSIDE_NO_VERDICT[kind])
+
+    def no_verdict(self, path, sha, summary, why, report=True):
+        """No verdict on a download that isn't in quarantine: said so, unless marked safe before."""
+        if marked_safe(sha):
+            log(f"{path.name} was marked safe before")
+            return
+        self.ask_where_it_is(path, sha, summary, f"{html.escape(path.name)}: {why}\nIt's in "
+                             f"{html.escape(place_name(path.parent))}, not in quarantine, and isn't locked.",
+                             "dialog-warning", report)
 
     def warn(self, path, sha, stats, results):
         _, _, _, body = detection_summary(stats, results)
+        self.ask_where_it_is(path, sha, f"⚠ Flagged: {path.name}", f"{body}\nIt was saved to "
+                             f"{html.escape(place_name(path.parent))} without going through quarantine.",
+                             "security-low")
+
+    def ask_where_it_is(self, path, sha, summary, body, icon, report=True):
+        actions = [("report", "Show report")] if report else []
         with self.q.asking:
             while path.exists():
-                choice = notifier.notify(f"⚠ Flagged: {path.name}",
-                                         f"{body}\nIt was saved to {html.escape(place_name(path.parent))} "
-                                         "without going through quarantine.",
-                                         "critical", "security-low", [("report", "Show report"), ("delete", "Delete")])
+                choice = notifier.notify(summary, body, "critical", icon, actions + [("delete", "Delete")])
                 if choice == "report":
                     open_url(report_url(sha))
                     time.sleep(2)  # so a repeated click doesn't land on the next popup
