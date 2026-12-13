@@ -145,11 +145,15 @@ deleted. Files left in quarantine are unlocked, never deleted.
 - **A download saved over a file of the same name is caught when the browser
   replaces the file**, which is how it finishes downloads. One that rewrites the
   old file in place looks like an edit and isn't taken in; whether a Firefox-based
-  Save As on Linux does that hasn't been tried. On Windows, a document an app saves
-  by replacing it keeps its creation time and download mark and counts as your edit,
-  not a download: measured with ReplaceFileW (what Word and many programs use) on
-  Windows 11, not with Word itself. On macOS and Linux the system's own way of doing
-  that (NSFileManager, GLib) drops the download mark, so it isn't taken either.
+  Save As on Linux does that hasn't been tried. On Windows, a file saved
+  again that keeps its old creation time is checked where it is, not taken in: an
+  app saving a document through ReplaceFileW does that, and so does a download that
+  deletes the old file and makes it again within 15 seconds (NTFS gives the name
+  its creation time back). Such a download is looked up and flagged ones are
+  reported, but it isn't locked while it's checked. Measured on Windows 11 with
+  ReplaceFileW and with delete and create, not with Word or a browser doing it. On
+  macOS and Linux the system's own way of saving in place (NSFileManager, GLib)
+  drops the download mark, so it isn't taken.
   Shortcuts (.lnk, .url, .desktop, .webloc) saved
   outside quarantine are taken in like any download; whether dragging a link out of
   a browser marks the shortcut it makes as a download is untested.

@@ -1090,10 +1090,16 @@ def outside_record(entry, old=None):
 
 
 def same_file(old, new):
-    """Seen before and not saved over (an empty placeholder filled in counts as new). On
-    Windows an app saving a document through ReplaceFile gives it a new file ID but keeps
-    its creation time and download mark: that's the user's own edit, not a download."""
-    return old is not None and old[0] != 0 and (old[2] == new[2] or old[3] != 0 and old[3] == new[3])
+    """Seen before and not saved over (an empty placeholder filled in counts as new)."""
+    return old is not None and old[0] != 0 and old[2] == new[2]
+
+
+def saved_in_place(old, new):
+    """Windows: saved over with a new file ID but the old creation time. An app saving a
+    document through ReplaceFile does that, and so does a download that deletes the file and
+    makes it again within 15 s (NTFS gives the name its creation time back), so it can't
+    tell the user's edit from a download."""
+    return old is not None and old[0] != 0 and old[3] != 0 and old[3] == new[3]
 
 
 def marked_download(path):
@@ -1267,6 +1273,7 @@ class Outside:
         self.finished = None
         self.written = {}   # written in one go -> when to stop asking the history about it
         self.history = {}   # places.sqlite -> (its state, the saves found in it)
+        self.in_place = {}  # Windows: saved again keeping the creation time -> True (saved_in_place)
         if not (WINDOWS or MACOS):
             try:
                 self.finished = FinishedDownloads()
@@ -1321,6 +1328,8 @@ class Outside:
                     continue
                 path = Path(entry.path)
                 if before is not None and marked_download(path):
+                    if saved_in_place(old, record):
+                        self.in_place[path] = True
                     found.append(path)
                 elif first_look and time.time() - record[1] / 1e9 < LEARN_WINDOW and marked_download(path):
                     found.append(path)  # the Save As that taught us this folder
@@ -1431,12 +1440,17 @@ class Outside:
     def process(self, path):
         """One finished download outside quarantine: taken in or checked, by the mode."""
         mode = watch_mode()
+        in_place = self.in_place.pop(path, False)
         if cleared := self.cleared_at(path):
             sha, when = cleared
             if mode != "off" and time.time() - when >= STALE_DAYS * 86400:
                 self.recheck(path, sha)
             else:
                 log(f"{path} was cleared before: leaving it")
+        elif mode == "move" and in_place:
+            # Maybe a document the user has open: not taken away, but still looked up.
+            log(f"{path} was saved again keeping its creation time: checking it where it is")
+            self.check(path)
         elif mode == "move":
             try:
                 self.take_in(path)
