@@ -315,7 +315,12 @@ def log(msg):
 
 
 def setup_logging():
-    """Under pythonw.exe there is no console (sys.stdout is None): log to a file."""
+    """Under pythonw.exe there is no console (sys.stdout is None): log to a file. A name
+    that isn't valid text (bytes that aren't UTF-8 on Linux) is logged escaped: printing
+    it as it is raised, and took down the check of that download, again on every look."""
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError):
+            stream.reconfigure(errors="backslashreplace")
     if sys.stdout is not None and sys.stderr is not None:
         return
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -324,7 +329,7 @@ def setup_logging():
             os.replace(LOG_FILE, LOG_FILE.with_name(LOG_FILE.name + ".1"))
     except OSError:
         pass
-    sys.stdout = sys.stderr = open(LOG_FILE, "a", buffering=1, encoding="utf-8")
+    sys.stdout = sys.stderr = open(LOG_FILE, "a", buffering=1, encoding="utf-8", errors="backslashreplace")
 
 
 def save_file(path, data):

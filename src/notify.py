@@ -4,6 +4,7 @@
 # --- Notifications -------------------------------------------------------------
 
 BIDI_CONTROLS = re.compile(r"[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+SURROGATES = re.compile(r"[\ud800-\udfff]")  # a name's bytes that aren't UTF-8, as Python holds them
 
 
 def strip_markup(text):
@@ -113,6 +114,8 @@ class Notifier:
         """_show(), or FAILED (logged) if the notification couldn't be shown. Direction
         marks are dropped: in a file name they make "fdp.exe" read as "exe.pdf"."""
         summary, body = BIDI_CONTROLS.sub("", summary), BIDI_CONTROLS.sub("", body)
+        # Shown as \ufffd: D-Bus and the toast XML refuse them, and the question went unseen.
+        summary, body = SURROGATES.sub("\ufffd", summary), SURROGATES.sub("\ufffd", body)
         try:
             return self._show(summary, body, *args)
         except Exception as e:

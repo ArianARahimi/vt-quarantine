@@ -144,6 +144,8 @@ deleted. Files left in quarantine are unlocked, never deleted.
   or for a Firefox-based browser's Save As, which writes the file in one go, by
   its download history. Private windows keep no history, so their Save As isn't
   caught, and neither is a download tool that writes straight to the final name.
+  A download that finishes while thousands of files land in the same folder (an
+  archive unpacked there) is also found only through the history.
 - **A download saved over a file of the same name is caught when the browser
   replaces the file**, which is how it finishes downloads. One that rewrites the
   old file in place looks like an edit and isn't taken in; whether a Firefox-based

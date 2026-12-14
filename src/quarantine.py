@@ -618,7 +618,7 @@ def marked_safe(sha):
 
 def remember_safe(sha, name):
     SAFE_LIST.parent.mkdir(parents=True, exist_ok=True)
-    with open(SAFE_LIST, "a", encoding="utf-8") as f:
+    with open(SAFE_LIST, "a", encoding="utf-8", errors="backslashreplace") as f:
         f.write(f"{sha}  {' '.join(name.split())}\n")
         f.flush()
         os.fsync(f.fileno())
@@ -1216,7 +1216,7 @@ class FinishedDownloads:
     Their Save As writes straight to the final name instead: those new files are
     noted as written, and only count once the browser's history names them."""
 
-    CLOSE_WRITE, MOVED_FROM, MOVED_TO, CREATE, IGNORED = 0x8, 0x40, 0x80, 0x100, 0x8000
+    CLOSE_WRITE, MOVED_FROM, MOVED_TO, CREATE, OVERFLOW, IGNORED = 0x8, 0x40, 0x80, 0x100, 0x4000, 0x8000
 
     def __init__(self):
         import ctypes
@@ -1229,6 +1229,8 @@ class FinishedDownloads:
         self.done = set()  # finished downloads not looked at yet
         self.created = set()  # new files still being written
         self.written = set()  # new files written in one go, not looked at yet
+        self.last_read = time.time()
+        self.missed = []  # (from, to): times events were lost in, not looked at yet
 
     def watch(self, folders):
         for folder in folders:
@@ -1239,6 +1241,7 @@ class FinishedDownloads:
                     self.folders[wd] = folder
 
     def read(self):
+        since, self.last_read = self.last_read, time.time()
         while True:
             try:
                 data = os.read(self.fd, 65536)
@@ -1249,6 +1252,9 @@ class FinishedDownloads:
                 wd, mask, cookie, size = struct.unpack_from("iIII", data, pos)
                 name = os.fsdecode(data[pos + 16:pos + 16 + size].rstrip(b"\0"))
                 pos += 16 + size
+                if mask & self.OVERFLOW:  # thousands of files at once (a copy, an archive unpacked)
+                    self.missed.append((since - 1, self.last_read + 1))
+                    continue
                 folder = self.folders.get(wd)
                 if folder is None:
                     continue
@@ -1277,6 +1283,10 @@ class FinishedDownloads:
     def take_written(self):
         written, self.written = self.written, set()
         return written
+
+    def take_missed(self):
+        missed, self.missed = self.missed, []
+        return missed
 
 
 def firefox_saves(profile, since):
@@ -1325,6 +1335,8 @@ class Outside:
         self.history = {}   # places.sqlite -> (its state, the saves found in it)
         self.in_place = {}  # Windows: saved again keeping the creation time -> True (saved_in_place)
         self.listed = {}    # folder -> (its mtime_ns, when listed, list it again by then, had an empty file)
+        self.missed = []    # (from, to, ask the history until): inotify lost events then
+        self.missed_found = set()
         if not (WINDOWS or MACOS):
             try:
                 self.finished = FinishedDownloads()
@@ -1353,6 +1365,7 @@ class Outside:
                 if path.parent in folders and size > 0:
                     found.append(path)
             found += self.browser_saved(folders)
+            found += self.saved_while_missed(folders)
         seen = {}
         for folder in folders:
             before = self.seen.get(folder)
@@ -1414,6 +1427,37 @@ class Outside:
             return os.stat(folder).st_mtime_ns == mtime and when - mtime / 1e9 > SETTLED_SECONDS
         except OSError:
             return False
+
+    def saved_while_missed(self, folders):
+        """Downloads the browser's history names that landed while inotify lost events: a
+        finished Firefox download there was otherwise never seen. Asked for a while, as the
+        history can be written a moment later."""
+        now = time.monotonic()
+        missed = self.finished.take_missed()
+        if missed:
+            log("too many changes at once in a watched folder: asking the download history what finished meanwhile")
+        self.missed = [m for m in self.missed if m[2] > now] + [(a, b, now + HISTORY_WAIT_SECONDS) for a, b in missed]
+        if not self.missed:
+            self.missed_found.clear()
+            return []
+        saves = set()
+        for _, profile in firefox_profiles():  # (browsers part, called at run time)
+            saves |= self.profile_saves(profile)
+        real = {f.resolve(): f for f in folders} if saves else {}
+        found = []
+        for save in saves:
+            path = save if save.parent in folders else real[save.parent] / save.name if save.parent in real else None
+            if path is None or path in self.missed_found:
+                continue
+            try:
+                st = os.stat(path, follow_symlinks=False)
+            except OSError:
+                continue
+            # Renamed into place (that sets ctime) while events were lost; nothing empty, no links.
+            if outside_size(st) > 0 and any(a <= st.st_ctime <= b for a, b, _ in self.missed):
+                self.missed_found.add(path)
+                found.append(path)
+        return found
 
     def browser_saved(self, folders):
         """Files written in one go that the browser's history calls downloads (its
