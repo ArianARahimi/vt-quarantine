@@ -136,7 +136,9 @@ deleted. Files left in quarantine are unlocked, never deleted.
   (the standard ones, folders you added and ones learned from Save As; top level
   only), and only after they're written: there's a moment before they're
   locked. On Linux the first save into a new folder isn't caught. Elsewhere, use
-  `vt-quarantine --scan <file or folder>`.
+  `vt-quarantine --scan <file or folder>`. A folder that hasn't changed is
+  looked through again only every 30 seconds, so a file rewritten in place
+  there can take that long to be noticed.
 - **On Linux, a download saved somewhere else is recognized by the browser's
   partial file being renamed** (Firefox-based browsers mark nothing on Linux),
   or for a Firefox-based browser's Save As, which writes the file in one go, by
@@ -336,8 +338,9 @@ ones with Upload.
   names may differ. RHEL, Alma and Rocky Linux need EPEL for `python3-jeepney`.
 - **An update from your package manager takes effect within about 20 seconds:**
   vt-quarantine notices its new copy and restarts into it (never in the middle
-  of a check). Tested by replacing the program file, and with a real pacman
-  install on Arch (restarted 12 seconds later).
+  of a check, but a download still coming in doesn't hold it back). Tested by
+  replacing the program file, also during a slow download in an Ubuntu and a
+  macOS VM, and with a real pacman install on Arch (restarted 12 seconds later).
 - **Browser setup on Linux has run for real with Brave (Flatpak) on KDE
   Plasma**: set up while closed (also after it was killed), a real download
   went through quarantine, and uninstalling put it back. Chrome, Chromium,

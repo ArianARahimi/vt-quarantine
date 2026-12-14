@@ -211,6 +211,13 @@ def quit_ready(q, since):
     return (idle and not partial_nearby(QUARANTINE)) or time.monotonic() > since + QUIT_WAIT_SECONDS
 
 
+def restart_ready(q):
+    """No download is being checked or asked about: one still being written is taken up
+    again from the start by the new version, so it can't hold an update back."""
+    with q.lock:
+        return not (q.active - q.waiting)
+
+
 def size_text(n):
     return f"{n / 1024**3:.1f} GB" if n >= 1024**3 else f"{max(1, round(n / 1024**2))} MB"
 
@@ -325,8 +332,7 @@ def run():
             if quitting:
                 idle = quit_ready(q, quit_at)
             else:
-                with q.lock:
-                    idle = not q.active
+                idle = restart_ready(q)
             if idle:  # never in the middle of checking a download
                 if quitting:
                     with q.lock:

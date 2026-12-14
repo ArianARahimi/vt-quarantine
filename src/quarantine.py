@@ -136,6 +136,14 @@ def sha256(path, opener=None):
     return h.hexdigest()
 
 
+def same_contents(path, sha):
+    """Does path (not a link) still hold the contents with this SHA-256?"""
+    try:
+        return sha256(path, _open_nofollow) == sha
+    except OSError:
+        return False
+
+
 def partial_nearby(folder):
     """Any download still in progress in this folder."""
     try:
@@ -703,6 +711,7 @@ class Quarantine:
     def __init__(self):
         self.lock = threading.Lock()
         self.active = set()  # being processed
+        self.waiting = set()  # of those, still being written: not locked or checked yet
         self.held = set()    # waiting on the user, notification dismissed
         self.flagged = set()  # flagged, waiting on the user: stays locked through a quit
         self.asking = threading.Lock()  # one question on screen at a time
@@ -735,7 +744,14 @@ class Quarantine:
     def handle(self, path):
         hold = False
         try:
-            if wait_complete(path):
+            with self.lock:
+                self.waiting.add(path)
+            try:
+                done = wait_complete(path)
+            finally:
+                with self.lock:
+                    self.waiting.discard(path)
+            if done:
                 lock_file(path)
                 hold = self.check(path)
         except Exception as e:
@@ -1112,6 +1128,29 @@ def saved_in_place(old, new):
     return old is not None and old[0] != 0 and old[3] != 0 and old[3] == new[3]
 
 
+_getxattr = None
+
+
+def mac_xattr(path, name):
+    """macOS: an extended attribute of path itself (a link isn't followed), or None. Read here:
+    starting /usr/bin/xattr for each file of a big copy into a watched folder cost a process each."""
+    global _getxattr
+    import ctypes
+    if _getxattr is None:
+        fn = ctypes.CDLL(None, use_errno=True).getxattr
+        fn.restype = ctypes.c_ssize_t
+        fn.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32,
+                       ctypes.c_int)
+        _getxattr = fn
+    where, key = os.fsencode(path), name.encode()
+    size = _getxattr(where, key, None, 0, 0, 1)  # 1: XATTR_NOFOLLOW
+    if size < 0:
+        return None
+    value = ctypes.create_string_buffer(max(size, 1))
+    size = _getxattr(where, key, value, size, 0, 1)
+    return None if size < 0 else value.raw[:size]
+
+
 def marked_download(path):
     """Does the system say a browser downloaded this file?"""
     if WINDOWS:
@@ -1128,17 +1167,16 @@ def marked_download(path):
         return not (referrer and not re.search(r"^HostUrl=", text, re.M)
                     and not referrer.group(1).strip().lower().startswith(("http:", "https:")))
     if MACOS:
-        r = subprocess.run(["/usr/bin/xattr", "-p", "com.apple.quarantine", str(path)],
-                           capture_output=True, text=True)
-        if r.returncode != 0:
+        mark = mac_xattr(path, "com.apple.quarantine")
+        if mark is None:
             return False
         # "flags;time;agent;id": sandboxed apps mark their own files too, so it takes a
         # known browser as the agent, or a download address (any browser saves one).
-        agent = r.stdout.split(";")[2].lower().replace(" ", "") if r.stdout.count(";") >= 2 else ""
+        mark = mark.decode("utf-8", "replace")
+        agent = mark.split(";")[2].lower().replace(" ", "") if mark.count(";") >= 2 else ""
         if any(key in agent for key, _ in BROWSER_NAMES):
             return True
-        return subprocess.run(["/usr/bin/xattr", "-p", "com.apple.metadata:kMDItemWhereFroms", str(path)],
-                              capture_output=True).returncode == 0
+        return mac_xattr(path, "com.apple.metadata:kMDItemWhereFroms") is not None
     try:
         return bool(os.getxattr(path, "user.xdg.origin.url", follow_symlinks=False))  # Chromium on Linux
     except (OSError, AttributeError):
@@ -1229,6 +1267,8 @@ class FinishedDownloads:
                 self.partial.clear()
             if len(self.created) > 1000:  # files made but never closed after writing
                 self.created.clear()
+            if len(self.written) > 10000:  # a copy of many files into a watched folder, not Save As
+                self.written.clear()
 
     def take(self):
         done, self.done = self.done, set()
@@ -1284,6 +1324,7 @@ class Outside:
         self.written = {}   # written in one go -> when to stop asking the history about it
         self.history = {}   # places.sqlite -> (its state, the saves found in it)
         self.in_place = {}  # Windows: saved again keeping the creation time -> True (saved_in_place)
+        self.listed = {}    # folder -> (its mtime_ns, when listed, list it again by then, had an empty file)
         if not (WINDOWS or MACOS):
             try:
                 self.finished = FinishedDownloads()
@@ -1314,12 +1355,18 @@ class Outside:
             found += self.browser_saved(folders)
         seen = {}
         for folder in folders:
+            before = self.seen.get(folder)
+            if before is not None and self.unchanged(folder):
+                seen[folder] = before
+                continue
             try:
+                listed = os.stat(folder).st_mtime_ns, time.time()
                 with os.scandir(folder) as entries:
                     entries = list(entries)
             except OSError:
+                self.listed.pop(folder, None)
                 continue
-            before, now = self.seen.get(folder), {}
+            now = {}
             first_look = before is None and folder in self.fresh
             self.fresh.discard(folder)
             for entry in entries:
@@ -1344,7 +1391,9 @@ class Outside:
                 elif first_look and time.time() - record[1] / 1e9 < LEARN_WINDOW and marked_download(path):
                     found.append(path)  # the Save As that taught us this folder
             seen[folder] = now
+            self.listed[folder] = (*listed, listed[1] + FULL_LOOK_SECONDS, any(r[0] == 0 for r in now.values()))
         self.seen = seen
+        self.listed = {f: v for f, v in self.listed.items() if f in seen}
         leftover, self.leftover = self.leftover, {}
         found = [p for p in leftover if p.parent in folders and os.path.lexists(p)] + found
         for path in dict.fromkeys(found):
@@ -1353,20 +1402,39 @@ class Outside:
             elif path not in self.queued and not self.enqueue(path):
                 self.leftover[path] = None
 
+    def unchanged(self, folder):
+        """Nothing was added, removed or renamed in folder since it was last listed: its modified
+        time is the same and was already settled then (FAT keeps it in 2 s steps). Listed again
+        anyway while it holds an empty placeholder, and every FULL_LOOK_SECONDS."""
+        listed = self.listed.get(folder)
+        if not listed or listed[3] or time.time() >= listed[2]:
+            return False
+        mtime, when = listed[0], listed[1]
+        try:
+            return os.stat(folder).st_mtime_ns == mtime and when - mtime / 1e9 > SETTLED_SECONDS
+        except OSError:
+            return False
+
     def browser_saved(self, folders):
         """Files written in one go that the browser's history calls downloads (its
         Save As). The history is asked for a while: it can be written a moment later."""
         now = time.monotonic()
-        for path in self.finished.take_written():
-            self.written.setdefault(path, now + HISTORY_WAIT_SECONDS)
-        self.written = {p: until for p, until in self.written.items() if until > now and p.parent in folders}
+        for path in self.finished.take_written():  # (its folder kept as text: a copy of many files is cheap)
+            self.written.setdefault(path, (now + HISTORY_WAIT_SECONDS, str(path.parent)))
+        watched = {str(f) for f in folders}
+        self.written = {p: v for p, v in self.written.items() if v[0] > now and v[1] in watched}
         if not self.written:
             return []
         saves = set()
         # Every profile, not only the set-up ones: one made after setup saves too.
         for _, profile in firefox_profiles():  # (browsers part, called at run time)
             saves |= self.profile_saves(profile)
-        found = [p for p in self.written if p in saves or p.resolve() in saves]
+        # The few saves are looked up among the written files, not the other way round. The history
+        # names where a folder really is (behind a link, say).
+        real = {f.resolve(): f for f in folders} if saves else {}
+        found = list(dict.fromkeys(
+            p for p in (s if s in self.written else real[s.parent] / s.name if s.parent in real else None
+                        for s in saves) if p is not None and p in self.written))
         for path in found:
             del self.written[path]
         regular = []
@@ -1583,7 +1651,11 @@ class Outside:
                     open_url(report_url(sha))
                     time.sleep(2)  # so a repeated click doesn't land on the next popup
                     continue
-                if choice == "delete":
+                if choice == "delete" and not same_contents(path, sha):  # saved over since: not ours to delete
+                    log(f"{path.name} changed since it was checked: not deleted")
+                    notifier.tell("Not deleted", f"{html.escape(path.name)} was changed since it was checked.",
+                                  "dialog-information")
+                elif choice == "delete":
                     delete(path)
                     notifier.tell("Deleted", html.escape(path.name), "user-trash-full")
                 else:
