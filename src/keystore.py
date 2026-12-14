@@ -195,12 +195,21 @@ def read_plain_key():
 
 
 def write_plain_key(key):
+    """Only this user can read it, and a crash or power cut leaves the old key or the new
+    one: written in place, it could be left empty, and vtq then had no key at all."""
     KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(key + "\n")
-    if not WINDOWS:
-        os.chmod(KEY_FILE, 0o600)
+    tmp = KEY_FILE.with_name(KEY_FILE.name + ".new")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(key + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, KEY_FILE)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def move_into(store, key):

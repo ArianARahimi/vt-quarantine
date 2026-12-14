@@ -308,8 +308,8 @@ def write_menu_entry(script):
         return
     MENU_ENTRY.parent.mkdir(parents=True, exist_ok=True)
     MENU_ICON.parent.mkdir(parents=True, exist_ok=True)
-    MENU_ICON.write_text(ICON_SVG)
-    MENU_ENTRY.write_text(f"""[Desktop Entry]
+    save_file(MENU_ICON, ICON_SVG)
+    save_file(MENU_ENTRY, f"""[Desktop Entry]
 {MENU_MARKER}
 Type=Application
 Name=VirusTotal Quarantine
@@ -334,7 +334,7 @@ def autostart_linux(script):
         sys.exit(f"{UNIT_FILE} exists and wasn't written by --install; leaving it alone.")
     write_menu_entry(script)
     UNIT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    UNIT_FILE.write_text(f"""{UNIT_MARKER}
+    save_file(UNIT_FILE, f"""{UNIT_MARKER}
 [Unit]
 Description=VirusTotal check for browser downloads
 PartOf=graphical-session.target
@@ -484,7 +484,7 @@ def remember_app_place(bundle):
     if bundle is None or not in_applications(bundle):
         return False
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    APP_PLACE.write_text(str(bundle))
+    save_file(APP_PLACE, str(bundle))
     return True
 
 
@@ -520,7 +520,7 @@ def app_thrown_away(missing_before):
     copies = [copy for copy in app_copies() if copy.exists()]
     moved = [copy for copy in copies if in_applications(copy) and not in_trash(copy)]
     if moved:
-        APP_PLACE.write_text(str(moved[0]))
+        save_file(APP_PLACE, str(moved[0]))
         log(f"the app moved to {moved[0]}")
         return False
     return missing_before and any(in_trash(copy) for copy in copies)
@@ -597,16 +597,15 @@ def uninstall_app():
 def autostart_macos(script):
     import plistlib
     LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
-    with open(LAUNCH_AGENT, "wb") as f:
-        plistlib.dump({
-            "Label": LAUNCH_AGENT_LABEL,
-            "ProgramArguments": [str(gui_python()), str(script)],
-            "RunAtLoad": True,
-            "KeepAlive": {"SuccessfulExit": False},
-            "ProcessType": "Interactive",
-            "StandardOutPath": str(LOG_FILE),
-            "StandardErrorPath": str(LOG_FILE),
-        }, f)
+    save_file(LAUNCH_AGENT, plistlib.dumps({
+        "Label": LAUNCH_AGENT_LABEL,
+        "ProgramArguments": [str(gui_python()), str(script)],
+        "RunAtLoad": True,
+        "KeepAlive": {"SuccessfulExit": False},
+        "ProcessType": "Interactive",
+        "StandardOutPath": str(LOG_FILE),
+        "StandardErrorPath": str(LOG_FILE),
+    }))
     launchctl_bootout()
     subprocess.run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(LAUNCH_AGENT)], check=True,
                    capture_output=True)
