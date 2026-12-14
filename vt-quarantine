@@ -1945,6 +1945,10 @@ def fit_name(folder, name, n=0):
         stem = stem[:-1]
     while len(suffix) > 1 and not fits(stem + number + suffix):  # an extension too long to leave room
         suffix = suffix[:-1]
+    if WINDOWS:  # Windows drops a dot or space at the end: the file would get another name
+        suffix = suffix.rstrip(". ")
+        if not suffix:
+            stem = stem.rstrip(". ")
     return stem + number + suffix
 
 
