@@ -317,9 +317,8 @@ def lift_nested(folder):
             try:
                 os.link(src, dest, follow_symlinks=False)  # never replaces a file
             except OSError:  # no hard links here: a move to the free name, if still free
-                if not os.path.lexists(dest):
-                    with contextlib.suppress(OSError):
-                        os.rename(src, dest)
+                with contextlib.suppress(OSError):
+                    rename_new(src, dest)
                 continue
             try:
                 os.unlink(src)
@@ -389,6 +388,36 @@ def copy_mac_attributes(path, copy):
                     raise
 
 
+_rename_noreplace = None
+
+
+def rename_new(src, dest):
+    """Rename that never replaces a file: FileExistsError if dest is taken, even by one that
+    turned up a moment ago (the user's own, a browser's placeholder). A filesystem that can't
+    promise that (some network drives) gets a check just before."""
+    global _rename_noreplace
+    if not WINDOWS:  # (Windows' rename refuses a taken name by itself)
+        import ctypes
+        if _rename_noreplace is None:
+            libc = ctypes.CDLL(None, use_errno=True)
+            if MACOS:  # renamex_np(from, to, RENAME_EXCL)
+                fn = libc.renamex_np
+                fn.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+                _rename_noreplace = lambda a, b: fn(a, b, 0x4)  # noqa: E731
+            else:  # renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE)
+                fn = libc.renameat2
+                fn.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+                _rename_noreplace = lambda a, b: fn(-100, a, -100, b, 1)  # noqa: E731
+        if _rename_noreplace(os.fsencode(src), os.fsencode(dest)) == 0:
+            return
+        err = ctypes.get_errno()
+        if err not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise OSError(err, os.strerror(err), str(src), None, str(dest))
+    if os.path.lexists(dest):
+        raise FileExistsError(errno.EEXIST, "File exists", str(dest))
+    os.rename(src, dest)
+
+
 def move_new(src, folder, name, taken=lambda n: False):
     """Linux/macOS: move src into folder as name, or "name (1)" and so on, never replacing a
     file that turns up meanwhile (a hard link only takes a free name). Returns where it went."""
@@ -404,11 +433,12 @@ def move_new(src, folder, name, taken=lambda n: False):
         except FileExistsError:
             forget_released(dest)
             continue
-        except OSError:  # no hard links here (FAT, some network drives): check, then move
-            if os.path.lexists(dest):
+        except OSError:  # no hard links here (FAT, some network drives): a move to the free name
+            try:
+                rename_new(src, dest)
+            except FileExistsError:
                 forget_released(dest)
                 continue
-            os.replace(src, dest)
             return dest
         os.unlink(src)
         return dest
@@ -1412,6 +1442,7 @@ class Outside:
         for path in dict.fromkeys(found):
             if just_released(path):
                 forget_released(path)
+                self.in_place.pop(path, None)  # our own release, not a save: no mark for the next file
             elif path not in self.queued and not self.enqueue(path):
                 self.leftover[path] = None
 

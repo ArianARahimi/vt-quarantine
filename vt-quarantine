@@ -322,6 +322,7 @@ def setup_logging():
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="backslashreplace")
     if sys.stdout is not None and sys.stderr is not None:
+        rotate_inherited_log()
         return
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     try:
@@ -330,6 +331,25 @@ def setup_logging():
     except OSError:
         pass
     sys.stdout = sys.stderr = open(LOG_FILE, "a", buffering=1, encoding="utf-8", errors="backslashreplace")
+
+
+def rotate_inherited_log(fds=(1, 2)):
+    """macOS: launchd opens the log file as stdout and stderr and never trims it. Past 1 MB it
+    becomes the .1 file (one before it is dropped) and output goes on in a new one."""
+    try:
+        log_stat = LOG_FILE.stat()
+        if log_stat.st_size <= 1024**2:
+            return
+        ours = [fd for fd in fds if os.path.samestat(os.fstat(fd), log_stat)]
+        if not ours:  # run by hand: output goes where it was sent
+            return
+        os.replace(LOG_FILE, LOG_FILE.with_name(LOG_FILE.name + ".1"))
+        new = os.open(LOG_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    except OSError:
+        return
+    for fd in ours:
+        os.dup2(new, fd)
+    os.close(new)
 
 
 def save_file(path, data):
@@ -1958,9 +1978,8 @@ def lift_nested(folder):
             try:
                 os.link(src, dest, follow_symlinks=False)  # never replaces a file
             except OSError:  # no hard links here: a move to the free name, if still free
-                if not os.path.lexists(dest):
-                    with contextlib.suppress(OSError):
-                        os.rename(src, dest)
+                with contextlib.suppress(OSError):
+                    rename_new(src, dest)
                 continue
             try:
                 os.unlink(src)
@@ -2030,6 +2049,36 @@ def copy_mac_attributes(path, copy):
                     raise
 
 
+_rename_noreplace = None
+
+
+def rename_new(src, dest):
+    """Rename that never replaces a file: FileExistsError if dest is taken, even by one that
+    turned up a moment ago (the user's own, a browser's placeholder). A filesystem that can't
+    promise that (some network drives) gets a check just before."""
+    global _rename_noreplace
+    if not WINDOWS:  # (Windows' rename refuses a taken name by itself)
+        import ctypes
+        if _rename_noreplace is None:
+            libc = ctypes.CDLL(None, use_errno=True)
+            if MACOS:  # renamex_np(from, to, RENAME_EXCL)
+                fn = libc.renamex_np
+                fn.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+                _rename_noreplace = lambda a, b: fn(a, b, 0x4)  # noqa: E731
+            else:  # renameat2(AT_FDCWD, from, AT_FDCWD, to, RENAME_NOREPLACE)
+                fn = libc.renameat2
+                fn.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint)
+                _rename_noreplace = lambda a, b: fn(-100, a, -100, b, 1)  # noqa: E731
+        if _rename_noreplace(os.fsencode(src), os.fsencode(dest)) == 0:
+            return
+        err = ctypes.get_errno()
+        if err not in (errno.EINVAL, errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+            raise OSError(err, os.strerror(err), str(src), None, str(dest))
+    if os.path.lexists(dest):
+        raise FileExistsError(errno.EEXIST, "File exists", str(dest))
+    os.rename(src, dest)
+
+
 def move_new(src, folder, name, taken=lambda n: False):
     """Linux/macOS: move src into folder as name, or "name (1)" and so on, never replacing a
     file that turns up meanwhile (a hard link only takes a free name). Returns where it went."""
@@ -2045,11 +2094,12 @@ def move_new(src, folder, name, taken=lambda n: False):
         except FileExistsError:
             forget_released(dest)
             continue
-        except OSError:  # no hard links here (FAT, some network drives): check, then move
-            if os.path.lexists(dest):
+        except OSError:  # no hard links here (FAT, some network drives): a move to the free name
+            try:
+                rename_new(src, dest)
+            except FileExistsError:
                 forget_released(dest)
                 continue
-            os.replace(src, dest)
             return dest
         os.unlink(src)
         return dest
@@ -3053,6 +3103,7 @@ class Outside:
         for path in dict.fromkeys(found):
             if just_released(path):
                 forget_released(path)
+                self.in_place.pop(path, None)  # our own release, not a save: no mark for the next file
             elif path not in self.queued and not self.enqueue(path):
                 self.leftover[path] = None
 

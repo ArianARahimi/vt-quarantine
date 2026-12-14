@@ -322,6 +322,7 @@ def setup_logging():
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(errors="backslashreplace")
     if sys.stdout is not None and sys.stderr is not None:
+        rotate_inherited_log()
         return
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     try:
@@ -330,6 +331,25 @@ def setup_logging():
     except OSError:
         pass
     sys.stdout = sys.stderr = open(LOG_FILE, "a", buffering=1, encoding="utf-8", errors="backslashreplace")
+
+
+def rotate_inherited_log(fds=(1, 2)):
+    """macOS: launchd opens the log file as stdout and stderr and never trims it. Past 1 MB it
+    becomes the .1 file (one before it is dropped) and output goes on in a new one."""
+    try:
+        log_stat = LOG_FILE.stat()
+        if log_stat.st_size <= 1024**2:
+            return
+        ours = [fd for fd in fds if os.path.samestat(os.fstat(fd), log_stat)]
+        if not ours:  # run by hand: output goes where it was sent
+            return
+        os.replace(LOG_FILE, LOG_FILE.with_name(LOG_FILE.name + ".1"))
+        new = os.open(LOG_FILE, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    except OSError:
+        return
+    for fd in ours:
+        os.dup2(new, fd)
+    os.close(new)
 
 
 def save_file(path, data):
